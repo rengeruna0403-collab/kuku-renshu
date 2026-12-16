@@ -70,13 +70,115 @@ const Store = (() => {
     return shops;
   }
 
+  // 🏡 わたしの まち（Phase 3）。お店の記録（shops）とは別。お店の進み具合は読むだけで変えない。
+  //   town = {
+  //     placed:   [{ id, kind, c, r }] … 置いてある建物・かざり（1マスに1つ。c=列 0〜7, r=行 0〜4）
+  //     stock:    { 種類: こ数 }       … まだ置いていない かざり
+  //     unlocked: [種類]               … つかえる かざり
+  //     buildings: [shop1 …]           … もっている お店の建物（お店で 6回おとどけしたら もらえる。一度もらったら なくならない）
+  //     mix:      { small, special, byDan: { 段: 回数 }, smallByDan: { 段: 回数 } } … ごちゃまぜやさんの おとどけ回数
+  //               （byDan＝両方あわせた回数、smallByDan＝ちいさな ごちゃまぜやさん だけの回数＝段の かざり に つかう）
+  //     history:  [...]                … ごちゃまぜやさんの さいきんの おとどけ（50件まで）
+  //   }
+  //   かざりは 置いてある数＋しまってある数 で 1種類 40こまで。建物は 各1つ。
+  //   建物は 読みこみ時・おとどけ時に お店の記録を見て ふやすだけ（へらさない）。なくなるのは 記録のリセットだけ。
+  const TOWN_COLS = 8, TOWN_ROWS = 5;
+  const TOWN_KIND_MAX = 40;
+  const TOWN_STARTER = ['flower', 'tree', 'bench'];   // さいしょから 各3こ
+  const TOWN_STARTER_COUNT = 3;
+  const TOWN_DECOR = [...TOWN_STARTER, ...DANS.map((d) => `decor${d}`), 'rainbow', 'fountain', 'ferris'];
+  const TOWN_BUILDINGS = DANS.map((d) => `shop${d}`);
+  const SHOP_COMPLETE_AT = 6;   // 4つめの商品が解放される おとどけ回数（shop.js の UNLOCK_AT の最後）
+  const defaultTown = () => ({
+    placed: [],
+    stock: Object.fromEntries(TOWN_STARTER.map((k) => [k, TOWN_STARTER_COUNT])),
+    unlocked: [...TOWN_STARTER],
+    buildings: [],
+    mix: { small: 0, special: 0, byDan: {}, smallByDan: {} },
+    history: [],
+  });
+  const isTownKind = (k) => TOWN_DECOR.includes(k) || TOWN_BUILDINGS.includes(k);
+  const intIn = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
+
+  // お店の記録を見て、コンプリート（6回おとどけ）したお店の建物を もっている建物に加える（へらすことはしない）
+  function syncBuildings(t, shops) {
+    let added = false;
+    DANS.forEach((d) => {
+      const k = `shop${d}`;
+      const sh = shops && shops[String(d)];
+      if (sh && sh.deliveries >= SHOP_COMPLETE_AT && !t.buildings.includes(k)) { t.buildings.push(k); added = true; }
+    });
+    if (added) t.buildings.sort((a, b) => TOWN_BUILDINGS.indexOf(a) - TOWN_BUILDINGS.indexOf(b));
+    return added;
+  }
+
+  // 保存されていた町を点検して読み込む（こわれた値・はみ出し・重なり・知らない種類は すてる）
+  function normalizeTown(saved, shops) {
+    const t = defaultTown();
+    if (!saved || typeof saved !== 'object') { syncBuildings(t, shops); return t; }
+    if (Array.isArray(saved.buildings)) t.buildings = TOWN_BUILDINGS.filter((k) => saved.buildings.includes(k));
+    if (Array.isArray(saved.unlocked)) t.unlocked = [...new Set([...TOWN_STARTER, ...saved.unlocked.filter((k) => TOWN_DECOR.includes(k))])];
+    if (saved.stock && typeof saved.stock === 'object') {
+      t.stock = {};
+      t.unlocked.forEach((k) => { const n = saved.stock[k]; t.stock[k] = Number.isInteger(n) && n > 0 ? Math.min(n, TOWN_KIND_MAX) : 0; });
+    }
+    const used = new Set(), ids = new Set(), perKind = {};
+    (Array.isArray(saved.placed) ? saved.placed : []).forEach((p) => {
+      if (!p || !isTownKind(p.kind) || !intIn(p.c, 0, TOWN_COLS - 1) || !intIn(p.r, 0, TOWN_ROWS - 1)) return;
+      if (TOWN_DECOR.includes(p.kind) && !t.unlocked.includes(p.kind)) return;
+      // 置いてある建物は「もっている」ものとして あつかう（勝手に消さない）
+      const cell = `${p.c},${p.r}`;
+      const max = TOWN_BUILDINGS.includes(p.kind) ? 1 : TOWN_KIND_MAX;
+      if (used.has(cell) || (perKind[p.kind] || 0) >= max) return;
+      const id = typeof p.id === 'string' && p.id && !ids.has(p.id) ? p.id : newId();
+      used.add(cell); ids.add(id); perKind[p.kind] = (perKind[p.kind] || 0) + 1;
+      t.placed.push({ id, kind: p.kind, c: p.c, r: p.r });
+      if (TOWN_BUILDINGS.includes(p.kind) && !t.buildings.includes(p.kind)) t.buildings.push(p.kind);
+    });
+    syncBuildings(t, shops);
+    t.buildings.sort((a, b) => TOWN_BUILDINGS.indexOf(a) - TOWN_BUILDINGS.indexOf(b));
+    // 置いてある数＋しまってある数 が 40 をこえないように
+    Object.keys(t.stock).forEach((k) => { t.stock[k] = Math.max(0, Math.min(t.stock[k], TOWN_KIND_MAX - (perKind[k] || 0))); });
+    const m = saved.mix || {};
+    t.mix.small = Number.isInteger(m.small) && m.small > 0 ? m.small : 0;
+    t.mix.special = Number.isInteger(m.special) && m.special > 0 ? m.special : 0;
+    DANS.forEach((d) => { const n = m.byDan && m.byDan[d]; if (Number.isInteger(n) && n > 0) t.mix.byDan[d] = n; });
+    DANS.forEach((d) => { const n = m.smallByDan && m.smallByDan[d]; if (Number.isInteger(n) && n > 0) t.mix.smallByDan[d] = n; });
+    t.history = Array.isArray(saved.history) ? saved.history.slice(-50) : [];
+    return t;
+  }
+
+  // 🟠 ばらばら（うら）の記録（学校の九九がんばり表：答えの数字を見て 前半「しちろく」を言う）。表面の成長記録（multiplication）とは別。
+  //   ura.problems[段][かける数] = { attempts, correct, correctWithoutHint, correctWithHint, correctWithExternalHint, manualCorrect, recognitionErrors, readNumber, lastPracticed }
+  //   ura.done[段] = { count：9もん さいごまで, clean：ヒントなし・まちがいなしで さいごまで, last：最後に さいごまで できた時刻 }
+  const defaultUraProblem = () => ({ attempts: 0, correct: 0, correctWithoutHint: 0, correctWithHint: 0, correctWithExternalHint: 0, manualCorrect: 0, recognitionErrors: 0, readNumber: 0, lastPracticed: null });
+  const defaultUra = () => ({ problems: {}, done: {} });
+  const nonNeg = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
+  // 保存されていた うらの記録を点検して読み込む（ない・こわれている → 空から）
+  function normalizeUra(saved) {
+    const u = defaultUra();
+    if (!saved || typeof saved !== 'object') return u;
+    DANS.forEach((d) => MULTIPLIERS.forEach((m) => {
+      const q = saved.problems && saved.problems[d] && saved.problems[d][m];
+      if (!q || typeof q !== 'object') return;
+      const x = defaultUraProblem();
+      Object.keys(x).forEach((k) => { if (k === 'lastPracticed') x[k] = typeof q[k] === 'string' ? q[k] : null; else x[k] = nonNeg(q[k]); });
+      (u.problems[d] = u.problems[d] || {})[m] = x;
+    }));
+    DANS.forEach((d) => {
+      const r = saved.done && saved.done[d];
+      if (r && typeof r === 'object') u.done[d] = { count: nonNeg(r.count), clean: nonNeg(r.clean), last: typeof r.last === 'string' ? r.last : null };
+    });
+    return u;
+  }
+
   function emptyData(settings) {
     const multiplication = {};
     DANS.forEach((d) => {
       multiplication[d] = {};
       MULTIPLIERS.forEach((m) => { multiplication[d][m] = defaultProblem(); });
     });
-    return { version: VERSION, settings: { ...defaultSettings(), ...settings }, multiplication, chain: {}, recitation: {}, recital: {}, shops: {}, sessions: [] };
+    return { version: VERSION, settings: { ...defaultSettings(), ...settings }, multiplication, chain: {}, recitation: {}, recital: {}, ura: defaultUra(), shops: {}, town: defaultTown(), sessions: [] };
   }
 
   // ---------- 旧形式（v1：multiplication5 + log）からの移行 ----------
@@ -155,7 +257,9 @@ const Store = (() => {
     d.chain = saved.chain || {};
     d.recitation = saved.recitation || {};
     d.recital = saved.recital || {};
+    d.ura = normalizeUra(saved.ura);   // まだ うらの記録がない古いデータは 空から
     d.shops = migrateShops(saved);
+    d.town = normalizeTown(saved.town, d.shops);   // まだ町のない記録は「空の町＋お花・木・ベンチ 各3こ」から。コンプリートしたお店の建物も もらう
     d.sessions = Array.isArray(saved.sessions) ? saved.sessions : [];
     return d;
   }
@@ -181,7 +285,7 @@ const Store = (() => {
 
   // ---------- セッション ----------
   // 同じ段・モード・レベルで続けて練習している間は1つのセッションにまとめる
-  // mode: 'single' | 'chain'（order: up/down/random）| 'recital'（本番暗唱。order: up/down）
+  // mode: 'single' | 'chain'（order: up/down/random）| 'recital'（本番暗唱。order: up/down）| 'ura'（ばらばら（うら）。order: random）
   function beginSession({ dan, mode, level, order }) {
     if (testing()) { current = null; return; }
     const last = current && current.events.length ? Date.parse(current.endedAt) : current ? Date.parse(current.startedAt) : 0;
@@ -274,6 +378,58 @@ const Store = (() => {
     save();
   }
 
+  // ---------- 🟠 ばらばら（うら） ----------
+  function uraProblem(dan, m) {
+    const u = data.ura.problems;
+    u[dan] = u[dan] || {};
+    u[dan][m] = u[dan][m] || defaultUraProblem();
+    return u[dan][m];
+  }
+  // 正解（音声 or おうちのひとの ○）。hint: 'none' | 'app'
+  function recordUraCorrect(dan, m, { hint, seconds, retries, manual }) {
+    if (testing()) return;
+    const q = uraProblem(dan, m);
+    q.attempts++;
+    q.correct++;
+    if (hint === 'app') q.correctWithHint++; else q.correctWithoutHint++;
+    if (manual) q.manualCorrect++;
+    q.lastPracticed = nowIso();
+    const sec = typeof seconds === 'number' && !manual ? Math.round(seconds * 10) / 10 : null;
+    addEvent({ multiplier: m, event: 'correct', via: manual ? 'parent' : 'voice', hint, responseTime: sec, retries: retries || 0 });
+    save();
+  }
+  // ちがう九九を言った（逆の順・別の かける数・別の段・九九ぜんぶで答えがちがう）
+  function recordUraOther(dan, m, { pair, value, reason, heard }) {
+    if (testing()) return;
+    const q = uraProblem(dan, m);
+    q.attempts++;
+    q.lastPracticed = nowIso();
+    addEvent({ multiplier: m, event: 'other_answer', said: pair ? `${pair[0]}×${pair[1]}` : null, value: value ?? null, reason, transcript: heard || '' });
+    save();
+  }
+  // 聞き取れない（C）。答えの数字そのものを言ったときは readNumber も数える
+  function recordUraUnheard(dan, m, { heard, reason }) {
+    if (testing()) return;
+    const q = uraProblem(dan, m);
+    if (reason === 'read-number') q.readNumber++; else q.recognitionErrors++;
+    addEvent({ multiplier: m, event: reason === 'read-number' ? 'read_number' : 'recognition_failed', transcript: heard || '', reason });
+    save();
+  }
+  // 9もん：さいごまで／とちゅうで おしまい
+  function recordUraDone(dan, { completed, clean, count }) {
+    if (testing()) return;
+    if (completed) {
+      const r = data.ura.done[dan] || { count: 0, clean: 0, last: null };
+      r.count++;
+      if (clean) r.clean++;
+      r.last = nowIso();
+      data.ura.done[dan] = r;
+    }
+    addEvent(completed ? { event: 'chain_complete', size: MULTIPLIERS.length, clean, order: 'random' } : { event: 'chain_stop', size: MULTIPLIERS.length, count, order: 'random' });
+    save();
+  }
+  const uraOf = (dan, m) => (data.ura.problems[dan] && data.ura.problems[dan][m]) || defaultUraProblem();
+
   // ⭐ 本番暗唱の記録（認識の追跡結果・時間・再起動回数・transcript）。親が後から ○／△ を付けられる
   function recordRecital(dan, summary) {
     if (testing()) return;
@@ -315,13 +471,22 @@ const Store = (() => {
     if (!e || e.event !== 'correct' || e.hint === 'app') return false;
     const to = on ? 'external' : 'none';
     if (e.hint === to) return true;
+    // 🟠 ばらばら（うら）の記録は うら側だけ かえる（表面の成長記録には さわらない）
+    if (s.mode === 'ura') {
+      const q = uraProblem(s.dan, e.multiplier);
+      if (on) { q.correctWithoutHint = Math.max(0, q.correctWithoutHint - 1); q.correctWithExternalHint++; }
+      else { q.correctWithExternalHint = Math.max(0, q.correctWithExternalHint - 1); q.correctWithoutHint++; }
+      e.hint = to;
+      save();
+      return true;
+    }
     const p = problem(s.dan, e.multiplier);
     const day = dayOf(e.time);
     if (on) {
       p.correctWithoutHint = Math.max(0, p.correctWithoutHint - 1);
       p.correctWithExternalHint++;
       e.hint = 'external';
-      const stillNone = data.sessions.some((x) => x.dan === s.dan && x.events.some((y) =>
+      const stillNone = data.sessions.some((x) => x.dan === s.dan && x.mode !== 'ura' && x.events.some((y) =>
         y !== e && y.event === 'correct' && y.multiplier === e.multiplier && y.hint === 'none' && dayOf(y.time) === day));
       if (!stillNone) p.noHintDays = p.noHintDays.filter((d) => d !== day);
     } else {
@@ -357,7 +522,90 @@ const Store = (() => {
     sh.deliveries++;
     sh.history.push({ time: nowIso(), ...entry });
     if (sh.history.length > 50) sh.history.splice(0, sh.history.length - 50);
+    // お店をコンプリートしたら、そのお店の建物を 町に もらう（テストモード中は その場かぎりの町に）
+    syncBuildings(townData(), { [String(dan)]: sh });
     if (!testing()) save();
+  }
+
+  // ---------- 🏡 わたしの まち ----------
+  // テストモード中は お店と同じく その場かぎりのコピーで動かす（端末には保存しない）
+  let townTemp = null;
+  const townData = () => {
+    if (!testing()) { townTemp = null; return data.town; }
+    if (!townTemp) townTemp = JSON.parse(JSON.stringify(data.town));
+    return townTemp;
+  };
+  const saveTown = () => { if (!testing()) save(); };
+  const townAt = (c, r) => townData().placed.find((p) => p.c === c && p.r === r) || null;
+  const placedCount = (kind) => townData().placed.filter((p) => p.kind === kind).length;
+  // 建物：もっていれば 1つ置ける（もらったあとは お店の記録が変わっても なくならない）
+  const buildingOpen = (kind) => TOWN_BUILDINGS.includes(kind) && townData().buildings.includes(kind);
+  // 今 置けるこ数（かざり＝しまってある数、建物＝まだ置いていなければ 1）
+  function townAvailable(kind) {
+    if (TOWN_BUILDINGS.includes(kind)) return buildingOpen(kind) && placedCount(kind) === 0 ? 1 : 0;
+    const t = townData();
+    return t.unlocked.includes(kind) ? (t.stock[kind] || 0) : 0;
+  }
+  const cellOk = (c, r) => intIn(c, 0, TOWN_COLS - 1) && intIn(r, 0, TOWN_ROWS - 1);
+
+  // 置く：空いているマスにだけ。うまくいかなくても何も変えない
+  function placeTown(kind, c, r) {
+    if (!isTownKind(kind)) return { ok: false, reason: 'kind' };
+    if (!cellOk(c, r)) return { ok: false, reason: 'cell' };
+    if (townAt(c, r)) return { ok: false, reason: 'occupied' };
+    if (townAvailable(kind) < 1) return { ok: false, reason: 'none' };
+    const t = townData();
+    const p = { id: newId(), kind, c, r };
+    t.placed.push(p);
+    if (!TOWN_BUILDINGS.includes(kind)) t.stock[kind]--;
+    saveTown();
+    return { ok: true, item: { ...p } };
+  }
+  // うごかす：空いているマスへ（同じマスなら そのまま）
+  function moveTown(id, c, r) {
+    const p = townData().placed.find((x) => x.id === id);
+    if (!p) return { ok: false, reason: 'id' };
+    if (!cellOk(c, r)) return { ok: false, reason: 'cell' };
+    const there = townAt(c, r);
+    if (there && there !== p) return { ok: false, reason: 'occupied' };
+    p.c = c; p.r = r;
+    saveTown();
+    return { ok: true, item: { ...p } };
+  }
+  // しまう：かざりは しまってある数に もどる。建物は また置けるようになる
+  function storeTown(id) {
+    const t = townData();
+    const i = t.placed.findIndex((x) => x.id === id);
+    if (i < 0) return { ok: false, reason: 'id' };
+    const [p] = t.placed.splice(i, 1);
+    if (!TOWN_BUILDINGS.includes(p.kind)) t.stock[p.kind] = (t.stock[p.kind] || 0) + 1;
+    saveTown();
+    return { ok: true, item: { ...p } };
+  }
+  // かざりを もらう（はじめての種類なら つかえるようになる）。1種類 40こ（置いてある数もふくむ）まで
+  function grantTown(kind, n = 1) {
+    if (!TOWN_DECOR.includes(kind)) return { ok: false, reason: 'kind', added: 0 };
+    const t = townData();
+    const isNew = !t.unlocked.includes(kind);
+    if (isNew) { t.unlocked.push(kind); t.stock[kind] = 0; }
+    const room = TOWN_KIND_MAX - placedCount(kind) - (t.stock[kind] || 0);
+    const added = Math.max(0, Math.min(n, room));
+    t.stock[kind] = (t.stock[kind] || 0) + added;
+    saveTown();
+    return { ok: true, isNew, added };
+  }
+  // ごちゃまぜやさんの おとどけ（お店ごとの記録 shops は ふやさない）
+  function recordMixDelivery(kind, dan, entry = {}) {
+    if (kind !== 'small' && kind !== 'special') return null;
+    const m = townData().mix;
+    m[kind]++;
+    m.byDan[dan] = (m.byDan[dan] || 0) + 1;
+    if (kind === 'small') m.smallByDan[dan] = (m.smallByDan[dan] || 0) + 1;
+    const h = townData().history;
+    h.push({ time: nowIso(), mix: kind, dan, ...entry });
+    if (h.length > 50) h.splice(0, h.length - 50);
+    saveTown();
+    return { small: m.small, special: m.special, byDan: m.byDan[dan], smallByDan: m.smallByDan[dan] || 0 };
   }
 
   // 記録の書き出し（設定・成長・セッションをそのまま JSON に）
@@ -390,7 +638,13 @@ const Store = (() => {
     setSetting(k, v) { data.settings[k] = v; save(); },
     problem, beginSession, endSession, countRetries,
     recordCorrect, recordOther, recordUnheard, recordSilence, recordHint, recordChain, recordRecitation, recordRecital,
+    // 🟠 ばらばら（うら）
+    recordUraCorrect, recordUraOther, recordUraUnheard, recordUraDone, uraOf, get ura() { return data.ura; },
     setExternalHint, setRecitalJudge, exportJSON, importJSON,
     shopOf: shopData, setShop, recordShopDelivery, resetRecords, dayOf,
+    // 🏡 わたしの まち
+    get town() { return townData(); },
+    TOWN: { COLS: TOWN_COLS, ROWS: TOWN_ROWS, KIND_MAX: TOWN_KIND_MAX, STARTER: TOWN_STARTER, DECOR: TOWN_DECOR, BUILDINGS: TOWN_BUILDINGS, SHOP_COMPLETE_AT },
+    townAt, townAvailable, placeTown, moveTown, storeTown, grantTown, recordMixDelivery,
   };
 })();

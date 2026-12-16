@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>わたしの まち 動作テスト</title>
+<style>body{font-family:sans-serif;font-size:13px} iframe{border:1px solid #ccc}</style>
+</head>
+<body>
+<!--
+  開発用（公開しない）：🏡 わたしの まち を 本物の画面（iframe）で タップ操作して確かめる。
+  置く・うごかす・しまう・建物・40マス・保存と再読みこみ・テストモード・お店の記録が変わらないこと・マイクが動かないこと・タップしやすい大きさ。
+  ※ この画面を開いたブラウザの記録（localStorage）を一時的に書きかえ、最後に元へもどす。
+  結果は #result（headless Chrome の --dump-dom で読める）。?size=1024x600 で画面サイズを変えられる。
+-->
+<pre id="result">running</pre>
+<iframe id="f"></iframe>
+<script>
+(async () => {
+  const KEY = 'kuku-renshu-v1';
+  const saved = localStorage.getItem(KEY);
+  const q = new URLSearchParams(location.search);
+  const [W, H] = (q.get('size') || '1280x800').split('x').map(Number);
+  const f = document.getElementById('f');
+  f.style.width = W + 'px'; f.style.height = H + 'px';
+  const lines = []; let ng = 0;
+  const ok = (c, m) => { if (!c) ng++; lines.push(`${c ? 'OK ' : 'NG '} ${m}`); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const load = () => new Promise((r) => { f.onload = () => setTimeout(r, 300); f.src = '../index.html?t=' + Date.now(); });
+  let G, $, D, micStarts = 0;
+  const attach = () => {
+    G = (s) => f.contentWindow.eval(s);
+    $ = (id) => f.contentDocument.getElementById(id);
+    D = f.contentDocument;
+    G('Voice').speak = () => Promise.resolve('skip');
+    const Mic = G('Mic'); const o = Mic.start; Mic.start = function () { micStarts++; return o.apply(this, arguments); };
+    const SR = f.contentWindow.SpeechRecognition || f.contentWindow.webkitSpeechRecognition;
+    if (SR) { const so = SR.prototype.start; SR.prototype.start = function () { micStarts++; return so.apply(this, arguments); }; }
+  };
+  const cell = (c, r) => D.querySelector(`.machi-cell[data-c="${c}"][data-r="${r}"]`);
+  const chip = (k) => D.querySelector(`.machi-chip[data-kind="${k}"]`);
+  const kindAt = (c, r) => { const p = G(`Store.townAt(${c}, ${r})`); return p ? p.kind : null; };
+  const rawTown = () => JSON.parse(localStorage.getItem(KEY)).town;
+  const vis = (el) => !!el && !el.hidden && el.getClientRects().length > 0;
+  const shops = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => [d, { deliveries: d === 3 ? 4 : 7, selected: d === 1 ? 'gold' : null, history: [], introSeen: true }]));
+
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ version: 2, settings: {}, multiplication: { 5: { 3: { correct: 2 } } }, chain: {}, recitation: {}, recital: {}, sessions: [], shops }));
+    await load(); attach();
+
+    // ---- ひらく ----
+    $('btn-shop').click(); await wait(50);
+    ok(vis($('town-machi')), 'おみせタウンに「🏡 わたしの まち」ボタン');
+    $('town-machi').click(); await wait(50);
+    ok($('screen-machi').classList.contains('active'), '「わたしの まち」が ひらく');
+    ok(D.querySelectorAll('.machi-cell').length === 40 && D.querySelectorAll('.machi-cell.has').length === 0, 'さいしょは 40マス・なにも置いていない');
+    ok(['flower', 'tree', 'bench'].every((k) => chip(k) && /のこり 3/.test(chip(k).textContent)), 'お花・木・ベンチ 各3こ');
+    const bChips = [...D.querySelectorAll('#machi-shops .machi-chip')].map((b) => b.dataset.kind);
+    ok(bChips.join() === 'shop1,shop2,shop4,shop5,shop6,shop7,shop8,shop9', `コンプリートしたお店の建物だけ えらべる（サンドは まだ）：${bChips}`);
+
+    // ---- 置く ----
+    chip('flower').click(); await wait(10);
+    ok(G('Machi.state.mode') === 'hold' && chip('flower').classList.contains('on'), 'お花を タップ → えらんだ状態');
+    ok(D.querySelectorAll('.machi-cell.target').length === 40, '置ける マスが 40こ 光る');
+    cell(2, 1).click(); await wait(10);
+    ok(kindAt(2, 1) === 'flower' && /のこり 2/.test(chip('flower').textContent), '(3れつ2だん) に お花 → のこり 2');
+    ok(rawTown().placed.length === 1, '置いたら すぐ保存');
+    ok(G('Machi.state.mode') === 'hold', 'のこりがあれば つづけて置ける');
+    cell(3, 1).click(); cell(4, 1).click(); await wait(10);
+    ok(kindAt(3, 1) === 'flower' && kindAt(4, 1) === 'flower' && G('Machi.state.mode') === 'idle', '3こ 置いたら おしまい（えらんだ状態が とける）');
+    ok(chip('flower').disabled && /のこり 0/.test(chip('flower').textContent), 'のこり 0 の お花は えらべない');
+    // 同じものを もう一度 → やめる・やめるボタン
+    chip('tree').click(); chip('tree').click(); await wait(10);
+    ok(G('Machi.state.mode') === 'idle', '同じ かざりを もう一度タップ → やめる');
+    chip('tree').click(); await wait(10);
+    ok(vis($('machi-cancel')), '「やめる」ボタンが出る');
+    $('machi-cancel').click(); await wait(10);
+    ok(G('Machi.state.mode') === 'idle' && D.querySelectorAll('.machi-cell.has').length === 3, '「やめる」で 何も置かずに もどる');
+    // うまっているマスを タップしたとき
+    chip('tree').click(); await wait(10);
+    cell(2, 1).click(); await wait(10);
+    ok(kindAt(2, 1) === 'flower' && G('Machi.state.mode') === 'pick' && /のこり 3/.test(chip('tree').textContent), 'うまっているマスを タップ → 置かずに そのお花を えらぶ');
+
+    // ---- えらぶ・うごかす ----
+    ok(vis($('machi-bubble')) && $('machi-bubble-name').textContent === 'おはな', 'えらぶと ふきだし（うごかす・しまう）');
+    $('machi-move').click(); await wait(10);
+    ok(G('Machi.state.mode') === 'move' && D.querySelectorAll('.machi-cell.target').length === 37, 'うごかす → あいている 37マスが 光る');
+    cell(3, 1).click(); await wait(10);
+    ok(kindAt(2, 1) === 'flower' && kindAt(3, 1) === 'flower' && G('Machi.state.mode') === 'pick', 'うごかす先に うまったマス → うごかさない（そのお花を えらぶ）');
+    $('machi-move').click(); cell(7, 4).click(); await wait(10);
+    ok(kindAt(3, 1) === null && kindAt(7, 4) === 'flower' && G('Machi.state.mode') === 'idle', 'あいているマスへ うごかせた');
+    ok(rawTown().placed.some((p) => p.c === 7 && p.r === 4), 'うごかしたら すぐ保存');
+    // えらんで とじる
+    cell(7, 4).click(); await wait(10);
+    $('machi-bubble-close').click(); await wait(10);
+    ok(G('Machi.state.mode') === 'idle' && !vis($('machi-bubble')), '× で とじる');
+    cell(7, 4).click(); cell(0, 0).click(); await wait(10);
+    ok(G('Machi.state.mode') === 'idle', 'あいているマスを タップしても とじる（何も置かない）');
+    ok(D.querySelectorAll('.machi-cell.has').length === 3, 'まちがって 置かれていない');
+
+    // ---- しまう ----
+    cell(7, 4).click(); $('machi-store').click(); await wait(10);
+    ok(kindAt(7, 4) === null && /のこり 1/.test(chip('flower').textContent) && !chip('flower').disabled, 'しまう → お花が かざりばこに もどる（のこり 1）');
+    ok(rawTown().stock.flower === 1, 'しまったら すぐ保存');
+
+    // ---- 建物 ----
+    chip('shop7').click(); cell(5, 2).click(); await wait(10);
+    ok(kindAt(5, 2) === 'shop7' && chip('shop7').disabled && /おいてある/.test(chip('shop7').textContent), '七色インコやさんを 置く → 「おいてある」');
+    ok(G('Machi.state.mode') === 'idle', '建物は 1つ置いたら おしまい');
+    cell(5, 2).click(); $('machi-store').click(); await wait(10);
+    ok(kindAt(5, 2) === null && !chip('shop7').disabled, '建物を しまうと また えらべる');
+    chip('shop7').click(); cell(6, 3).click(); await wait(10);
+    ok(kindAt(6, 3) === 'shop7', 'しまった建物を 別のマスに 置きなおせる');
+    chip('shop1').click(); cell(1, 3).click(); chip('bench').click(); cell(0, 4).click(); await wait(10);
+
+    // ---- 再読みこみ ----
+    const before = JSON.stringify(G('Store.town.placed').map((p) => [p.kind, p.c, p.r]).sort());
+    await load(); attach();
+    $('btn-shop').click(); await wait(30); $('town-machi').click(); await wait(30);
+    const after = JSON.stringify(G('Store.town.placed').map((p) => [p.kind, p.c, p.r]).sort());
+    ok(before === after && D.querySelectorAll('.machi-cell.has').length === 5, `再読みこみ後も 配置が そのまま（${after}）`);
+    ok(/のこり 1/.test(chip('flower').textContent) && /おいてある/.test(chip('shop7').textContent), '再読みこみ後も のこり数・建物の状態が そのまま');
+
+    // ---- 40マスが うまっても 模様替え ----
+    G("Store.grantTown('tree', 40)");
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 8; c++) if (!G(`Store.townAt(${c}, ${r})`)) G(`Store.placeTown('tree', ${c}, ${r})`);
+    G('Machi.open()'); await wait(10);
+    ok(D.querySelectorAll('.machi-cell.has').length === 40, '40マス ぜんぶ うまった');
+    chip('flower').click(); await wait(10);
+    ok(D.querySelectorAll('.machi-cell.target').length === 0, 'うまっているときは 光るマスがない');
+    cell(0, 0).click(); await wait(10);
+    ok(G('Machi.state.mode') === 'pick', 'うまっているマスを タップ → えらぶ');
+    $('machi-store').click(); await wait(10);
+    chip('flower').click(); cell(0, 0).click(); await wait(10);
+    ok(kindAt(0, 0) === 'flower', '1つ しまって あいたマスに 置ける');
+    cell(6, 3).click(); $('machi-store').click(); cell(1, 3).click(); $('machi-move').click(); cell(6, 3).click(); await wait(10);
+    ok(kindAt(6, 3) === 'shop1' && kindAt(1, 3) === null, 'しまって あけたマスへ 建物を うごかせる');
+
+    // ---- お店の記録は かわらない・マイクは うごかない ----
+    const rs = JSON.parse(localStorage.getItem(KEY));
+    ok(JSON.stringify(rs.shops) === JSON.stringify(shops), 'お店の記録（おとどけ回数・えらんだ商品）は 1文字も 変わらない');
+    ok(rs.multiplication['5']['3'].correct === 2, '九九の記録は そのまま');
+    ok(micStarts === 0, `マイク起動 0回（${micStarts}）`);
+
+    // ---- テストモードでは 保存しない ----
+    G("Store.setSetting('testMode', true)");
+    G('Machi.open()'); await wait(10);
+    const t0 = JSON.stringify(rawTown());
+    cell(0, 0).click(); $('machi-store').click(); cell(0, 1).click(); $('machi-move').click(); cell(0, 0).click(); await wait(10);
+    ok(JSON.stringify(rawTown()) === t0, 'テストモード：さわっても 端末の町は 変わらない');
+    G("Store.setSetting('testMode', false)");
+    G('Machi.open()'); await wait(10);
+    ok(kindAt(0, 0) === 'flower' && kindAt(0, 1) === 'tree', 'テストモードを やめると もとの町');
+
+    // ---- もどる ----
+    $('machi-back').click(); await wait(20);
+    ok($('screen-town').classList.contains('active'), '「← おみせタウン」で もどる');
+
+    // ---- タップしやすい大きさ・はみ出し ----
+    $('town-machi').click(); await wait(30);
+    cell(3, 2).click(); await wait(10);
+    const cr = cell(0, 0).getBoundingClientRect();
+    ok(cr.width >= 64 && cr.height >= 64, `マスの大きさ ${Math.round(cr.width)}×${Math.round(cr.height)}px（64px 以上）`);
+    const btns = [$('machi-move'), $('machi-store'), ...D.querySelectorAll('.machi-chip')].map((b) => b.getBoundingClientRect());
+    ok(btns.every((b) => b.height >= 44 && b.width >= 44), `ボタンの大きさ（最小 ${Math.round(Math.min(...btns.map((b) => Math.min(b.width, b.height))))}px）`);
+    const vw = f.contentWindow.innerWidth, vh = f.contentWindow.innerHeight;
+    const board = D.querySelector('.machi-board').getBoundingClientRect();
+    const box = D.querySelector('.machi-box');
+    ok(board.right <= vw && board.bottom <= vh && board.left >= 0, `町が 画面に おさまる（${Math.round(board.width)}×${Math.round(board.height)}）`);
+    ok(box.scrollHeight <= box.clientHeight + 1 && box.getBoundingClientRect().bottom <= vh, `かざりばこが はみ出さない（${box.scrollHeight}/${box.clientHeight}）`);
+    const bb = $('machi-bubble').getBoundingClientRect();
+    ok(bb.left >= 0 && bb.right <= vw && bb.top >= 0, 'ふきだしが 画面に おさまる');
+  } catch (e) {
+    ng++; lines.push('ERROR ' + e.message + '\n' + e.stack);
+  } finally {
+    if (saved === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, saved);
+  }
+  lines.push(`\n${ng === 0 ? 'ALL PASS' : ng + ' NG'}  (${W}x${H})`);
+  document.getElementById('result').textContent = lines.join('\n');
+})();
+</script>
+</body>
+</html>

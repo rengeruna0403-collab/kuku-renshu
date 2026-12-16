@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ばらばら（うら） 動作テスト</title>
+<style>body{font-family:sans-serif;font-size:13px} iframe{border:1px solid #ccc}</style>
+</head>
+<body>
+<!--
+  開発用（公開しない）：🟠 ばらばら（うら）を、tempo-harness.html（偽の音声認識・偽の読み上げ）の上で 操作して確かめる。
+  メニュー・9問の重なりなし・数字だけの表示・読み上げない・マイクが聞ける状態になってから出す・正解/逆の順/数字そのもの/聞き取れない・
+  ヒントと再出題・読み方のゆれ・記録・再読みこみ・親画面・ほかのモードがふだんどおり。
+  ※ この画面を開いたブラウザの記録（localStorage）を一時的に書きかえ、最後に元へもどす。結果は #result。?size=1024x600
+-->
+<pre id="result">running</pre>
+<iframe id="f"></iframe>
+<script>
+(async () => {
+  const KEY = 'kuku-renshu-v1';
+  const saved = localStorage.getItem(KEY);
+  const q = new URLSearchParams(location.search);
+  const [W, H] = (q.get('size') || '1280x800').split('x').map(Number);
+  const f = document.getElementById('f');
+  f.style.width = W + 'px'; f.style.height = H + 'px';
+  const lines = []; let ng = 0;
+  const ok = (c, m) => { if (!c) ng++; lines.push(`${c ? 'OK ' : 'NG '} ${m}`); document.getElementById('result').textContent = lines.join('\n') + '\n…running'; };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn, ms = 8000) => { const t = performance.now(); while (performance.now() - t < ms) { if (fn()) return true; await wait(40); } return false; };
+  let W_, G, $, D, spoken, sounds;
+  const load = async () => {
+    await new Promise((r) => { f.onload = r; f.src = 'tempo-harness.html?t=' + Date.now(); });
+    W_ = f.contentWindow; G = (s) => W_.eval(s); $ = (id) => f.contentDocument.getElementById(id); D = f.contentDocument;
+    await until(() => W_.__ready, 10000);
+    spoken = []; sounds = [];
+    const V = G('Voice'); const sp = V.speak.bind(V);
+    V.speak = (t, o) => { spoken.push(t); return sp(t, o); };
+    const S = G('Sound'); ['pinpon', 'pu'].forEach((k) => { const o = S[k].bind(S); S[k] = () => { sounds.push(k); return o(); }; });
+  };
+  const vis = (el) => !!el && !el.hidden && el.getClientRects().length > 0;
+  const P = () => G('P');
+  const cur = () => { const p = P(); return [G('DAN'), p.list[p.idx]]; };
+  const shownNum = () => { const n = D.querySelector('#play-q .ura-num'); return n ? +n.textContent : null; };
+  const say = (t, conf = 0.9) => W_.__sim.say(t, { conf });
+  const listening = () => until(() => P().phase === 'listening' && G('Mic.live') && shownNum() !== null, 8000);
+  const raw = () => JSON.parse(localStorage.getItem(KEY));
+
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ version: 2, settings: { dan: 7 }, multiplication: { 7: { 6: { attempts: 3, correct: 3, correctWithoutHint: 3, growthLevel: 2 } } }, chain: { 7: { 9: true, '9-random': true } }, recitation: {}, recital: {}, sessions: [], shops: { 4: { deliveries: 7, selected: 'kuro', history: [], introSeen: true } } }));
+    await load();
+    const before = raw();
+
+    // ---- 1) メニュー ----
+    [...D.querySelectorAll('#dan-picker button')].find((b) => /7/.test(b.textContent)).click(); await wait(200);
+    ok($('screen-menu').classList.contains('active'), '7のだん の メニュー');
+    const main = [...D.querySelectorAll('#screen-menu .mode-grid .mode-btn')].map((b) => b.querySelector('.mode-name').textContent);
+    ok(main.join('/') === 'のぼり/くだり/ばらばら（おもて）/ばらばら（うら）', `大きいボタン 4つ（${main.join('・')}）`);
+    ok(vis($('mode-single')) && vis($('mode-recital')) && !$('mode-seq'), '「1もんずつ」「みないで いえるかな？」も のこる');
+    ok(vis($('mark-up')) && !vis($('mark-down')) && vis($('mark-random')) && !vis($('mark-ura')), 'これまでの ✨（のぼり・ばらばら）は のこる');
+    const vw = W_.innerWidth, vh = W_.innerHeight;
+    const fits = [...D.querySelectorAll('#screen-menu button')].filter(vis).every((b) => { const r = b.getBoundingClientRect(); return r.bottom <= vh + 1 && r.right <= vw + 1; });
+    ok(fits, `メニューが 画面に おさまる（${W}×${H}）`);
+
+    // ---- 2) うら：数字だけ・読み上げない・聞ける状態になってから出す ----
+    const ttsBefore = spoken.length;
+    W_.__sim.startLatency = 600;
+    G('Mic').stop();
+    $('mode-ura').click();
+    await wait(150);
+    ok(D.querySelector('#play-q .ura-wait') && shownNum() === null, 'マイクが 聞ける状態に なるまで 数字を 出さない');
+    ok(await listening(), 'マイクが 聞ける状態になってから 数字を出す');
+    W_.__sim.startLatency = 450;
+    const [d0, m0] = cur();
+    ok(shownNum() === d0 * m0 && !$('play-reading').textContent && !/×/.test($('play-q').textContent), `まんなかに 答えの数字だけ（${shownNum()}）`);
+    ok(spoken.length === ttsBefore, '問題を 読み上げない');
+    ok($('btn-replay').hidden && vis($('btn-hint')) && vis($('btn-cant-hear')), '「もういちど（読み上げ）」は 出さない・ヒント・うまくきこえない');
+    ok(P().mode === 'ura' && JSON.stringify([...P().list].sort()) === '[1,2,3,4,5,6,7,8,9]', `9問・重なりなし（${P().list.join(',')}）`);
+    const lists = new Set([P().list.join(',')]);
+
+    // ---- 3) まちがい・数字そのもの・聞き取れない（同じ問題のまま） ----
+    const rd = (d, m) => G(`Ura.reading(${d}, ${m})`).text;
+    const accepted = (d, m) => G(`URA_ACCEPT[${d}][${m}]`);
+    const before3 = sounds.length;
+    say(G(`kukuEntry(${d0}, ${m0})`).answerText, 0.95);   // 答えの数字を そのまま
+    await until(() => /しきの ほうを/.test($('play-msg').textContent), 4000);
+    ok(/しきの ほうを いってみよう/.test($('play-msg').textContent) && sounds.length === before3 && cur()[1] === m0, '答えの数字を言った → 音なしで「しきの ほうを いってみよう」・同じ問題');
+    ok(!$('play-sub').textContent, 'ふだんは「くくを ぜんぶ いっても いいよ」を 出さない');
+    say('あいうえお', 0.95); await wait(1200);
+    say('かきくけこ', 0.95); await wait(1200);
+    ok(/くくを ぜんぶ いっても いいよ/.test($('play-sub').textContent), `聞き取れないことが つづいたら 救済の案内「${$('play-sub').textContent}」`);
+    ok(!$('play-sub').textContent.includes(rd(d0, m0)), '案内に いまの問題の 読みは 出さない');
+    const wrongM = m0 === 9 ? 1 : m0 + 1;
+    const wrongText = (d0 !== m0 && accepted(m0, d0)) ? rd(m0, d0) : rd(d0, wrongM);
+    const pu0 = sounds.filter((x) => x === 'pu').length;
+    say(wrongText, 0.95);
+    await until(() => sounds.filter((x) => x === 'pu').length > pu0, 4000);
+    ok(sounds.filter((x) => x === 'pu').length === pu0 + 1 && cur()[1] === m0, `ちがう九九「${wrongText}」→ プッ・同じ問題`);
+    ok(await listening(), 'まちがいのあとも 聞ける状態になってから 出しなおす');
+
+    // ---- 4) 前の問題の答えが あとから届いても つかわない ----
+    const recBefore = JSON.stringify(G('Store.ura'));
+    G(`onUraFinal([{ transcript: '${rd(d0, m0)}', confidence: 0.95 }], P.qStartAt - 200)`);
+    await wait(100);
+    ok(cur()[1] === m0 && P().phase === 'listening' && JSON.stringify(G('Store.ura')) === recBefore, '数字を出す前に 始まった音声は 判定しない');
+
+    // ---- 5) ヒント → しきを みる（読み上げ）→ いっしょに → もういちど 数字だけ ----
+    $('btn-hint').click(); await wait(100);
+    ok(vis($('hint-box')) && $('hint-clue').textContent === `${d0} × ○` && $('btn-reveal').textContent === 'しきを みる', `ヒント：「${$('hint-clue').textContent}」`);
+    ok(shownNum() === d0 * m0, 'ヒントのあいだも 数字は 出たまま');
+    const sp0 = spoken.length;
+    $('btn-reveal').click();
+    await until(() => vis($('solo-box')), 15000);
+    ok(D.querySelector('.ura-eq') && D.querySelector('.ura-eq').textContent === `${d0} × ${m0}` && D.querySelector('.ura-yomi').textContent === rd(d0, m0), `しきを みる：「${d0} × ${m0}」「${rd(d0, m0)}」`);
+    const said = spoken.slice(sp0);
+    ok(said.length === 2 && said.every((t) => t === G(`Ura.reading(${d0}, ${m0})`).tts), `読み上げは 学校の読み（前半だけ）を 2回「${said.join('／')}」`);
+    ok(P().done === 0, '読み上げを マイクが拾っても 正解にしない');
+    $('btn-solo').click();
+    await wait(60);
+    ok(await listening(), 'もういちど：聞ける状態に なってから');
+    ok(shownNum() === d0 * m0 && !D.querySelector('.ura-eq') && !$('play-reading').textContent, 'もういちど：数字だけ に もどる');
+    say(rd(d0, m0));
+    await until(() => P().done === 1, 4000);
+    ok(P().done === 1 && sounds.includes('pinpon'), '前半を言って 正解 → ピンポン');
+    ok(G(`Store.uraOf(${d0}, ${m0})`).correctWithHint === 1, 'ヒントを使った正解として 記録');
+
+    // ---- 6) のこり8問（読み方の ゆれ も使う）→ さいごまで ----
+    const usedForms = [];
+    for (let i = 0; i < 8; i++) {
+      if (!(await listening())) { ok(false, `${i + 2}問め：聞ける状態にならない`); break; }
+      const [d, m] = cur();
+      const forms = accepted(d, m);
+      const t = forms[forms.length - 1];
+      usedForms.push(`${d}×${m}「${t}」`);
+      const n = P().done;
+      say(t);
+      await until(() => P().done === n + 1 || $('screen-done').classList.contains('active'), 4000);
+    }
+    await until(() => $('screen-done').classList.contains('active'), 4000);
+    ok($('screen-done').classList.contains('active') && /さいごまで できた/.test($('done-title').textContent), `9もん さいごまで（読み方の ゆれ：${usedForms.slice(0, 3).join('、')} …）`);
+    ok(!vis($('done-recite')) && !vis($('done-next')), 'おわり：本番暗唱・ちょっとだけ への ボタンは 出さない');
+    const u = G('Store.ura');
+    ok(u.done['7'].count === 1 && u.done['7'].clean === 0, 'うらの完走を 記録（まちがい・ヒントあり なので ヒントなし完走ではない）');
+    const t = raw();
+    ok(t.multiplication['7']['6'].correct === 3 && JSON.stringify(t.chain['7']) === JSON.stringify(before.chain['7']) && t.shops['4'].deliveries === 7, '表面の成長記録・のぼり/ばらばら（おもて）の完走・お店は かわらない');
+    const ses = t.sessions[t.sessions.length - 1];
+    ok(ses.mode === 'ura' && ses.events.some((e) => e.event === 'read_number') && ses.events.some((e) => e.event === 'other_answer' && e.said) && ses.events.some((e) => e.event === 'hint' && e.stage === 'answer'), 'セッションに 数字そのもの・ちがう九九・ヒント を記録');
+
+    // ---- 7) もういちど：毎回 シャッフル ----
+    $('done-again').click();
+    await listening();
+    lists.add(P().list.join(','));
+    ok(P().mode === 'ura' && JSON.stringify([...P().list].sort()) === '[1,2,3,4,5,6,7,8,9]', `もういちど：また 9問・重なりなし（${P().list.join(',')}）`);
+    $('btn-play-back').click(); await wait(200);
+    ok($('screen-menu').classList.contains('active'), 'とちゅうで「おしまい」（0もん）→ メニュー');
+
+    // ---- 8) 4×8 の 言い方（しは・しわ・しはち）----
+    [...D.querySelectorAll('[data-go="top"]')][0].click(); await wait(100);
+    [...D.querySelectorAll('#dan-picker button')].find((b) => /4/.test(b.textContent)).click(); await wait(200);
+    $('mode-ura').click();
+    const ways = [];
+    for (let k = 0; k < 9; k++) {
+      if (!(await listening())) break;
+      const [d, m] = cur();
+      const n = P().done;
+      if (m === 8) {
+        say('しわ', 0.95); await until(() => P().done === n + 1, 3000);
+        ways.push(`しわ→${P().done === n + 1 ? '正解' : 'NG'}`);
+      } else {
+        say(rd(d, m)); await until(() => P().done === n + 1, 3000);
+      }
+    }
+    ok(ways.length === 1 && ways[0] === 'しわ→正解', `4×8（32）に「しわ」→ 正解（${ways.join('')}）`);
+    await until(() => $('screen-done').classList.contains('active'), 3000);
+    const jl = G('RawLog.list').filter((x) => x.type === 'judge' && x.ura);
+    const shiwa = jl.find((x) => x.matched === 'しわ');
+    ok(!!shiwa && Array.isArray(shiwa.raw) && shiwa.raw[0][0] === 'しわ' && shiwa.kind === 'A', `開発用ログ：生の文字列と「どの読みで 正解になったか」（${shiwa ? JSON.stringify({ raw: shiwa.raw, matched: shiwa.matched, via: shiwa.via }) : 'なし'}）`);
+
+    // ---- 9) 再読みこみ・親画面 ----
+    const ura1 = JSON.stringify(raw().ura);
+    await load();
+    ok(JSON.stringify(G('Store.ura')) === ura1, '再読みこみ後も うらの記録が そのまま');
+    $('btn-parent').click(); await wait(300);
+    const pt = D.querySelector('#screen-parent').textContent;
+    ok(/🟠ばらばら（うら） 9もん/.test(pt), '親画面：セッションに「🟠ばらばら（うら） 9もん」');
+    ok(/出ている数字を そのまま/.test(pt) && /逆の順|かける数が ちがう/.test(pt), '親画面：数字そのもの・ちがう九九の 中身');
+    [...D.querySelectorAll('#parent-dan-tabs button')].find((b) => b.dataset.d === '7').click(); await wait(100);
+    const ct = $('parent-chain').textContent;
+    ok(/ばらばら（うら） ✓ 1回/.test(ct) && /🟠 ばらばら（うら）の記録/.test(ct) && /ばらばら（おもて） ✓/.test(ct), `親画面：7のだん の うらの記録（${ct.slice(0, 80)}…）`);
+    $('btn-parent-back').click(); await wait(100);
+
+    // ---- 10) ほかのモードは ふだんどおり ----
+    [...D.querySelectorAll('#dan-picker button')].find((b) => /3/.test(b.textContent)).click(); await wait(200);
+    $('mode-up').click();
+    ok(await until(() => P().phase === 'listening', 8000) && P().mode === 'chain' && P().order === 'up' && P().list.join() === '1,2,3,4,5,6,7,8,9', 'のぼり：×1→×9（読み上げあり）');
+    ok(/3<span class="op">×<\/span>1/.test($('play-q').innerHTML) && !$('screen-play').classList.contains('ura'), 'のぼり：式を表示（うらの表示ではない）');
+    say('さん');
+    ok(await until(() => P().done === 1, 4000), 'のぼり：答え「さん」で 正解（表面の判定）');
+    $('btn-play-back').click(); await wait(200);
+    if ($('screen-done').classList.contains('active')) { $('done-end').click(); await wait(200); }
+    $('mode-down').click();
+    ok(await until(() => P().phase === 'listening', 8000) && P().order === 'down' && P().list.join() === '9,8,7,6,5,4,3,2,1', 'くだり：×9→×1');
+    $('btn-play-back').click(); await wait(200);
+    if ($('screen-done').classList.contains('active')) { $('done-end').click(); await wait(200); }
+    $('mode-random').click();
+    ok(await until(() => P().phase === 'listening', 8000) && P().order === 'random' && P().mode === 'chain', 'ばらばら（おもて）：これまでの ばらばら');
+    const [dr, mr] = cur();
+    say(String(dr * mr));
+    ok(await until(() => P().done === 1, 4000), 'ばらばら（おもて）：答えの数で 正解');
+    $('btn-play-back').click(); await wait(200);
+    if ($('screen-done').classList.contains('active')) { $('done-end').click(); await wait(200); }
+    $('btn-parent').click(); await wait(300);
+    ok(/🟣ばらばら（おもて） 9もん/.test(D.querySelector('#screen-parent').textContent), '親画面：これまでの ばらばら は「🟣ばらばら（おもて） 9もん」');
+    $('btn-parent-back').click(); await wait(200);
+    [...D.querySelectorAll('#dan-picker button')].find((b) => /3/.test(b.textContent)).click(); await wait(200);
+    $('mode-recital').click(); await wait(200);
+    ok($('screen-dir').classList.contains('active') && /みないで/.test($('dir-context').textContent), '⭐ みないで いえるかな？ → のぼり／くだり えらび');
+    D.querySelector('#screen-dir [data-go="menu"]').click(); await wait(200);
+    $('mode-single').click(); await wait(200);
+    ok($('screen-select').classList.contains('active'), '🔵 1もんずつ → 問題えらび');
+  } catch (e) {
+    ng++; lines.push('ERROR ' + e.message + '\n' + e.stack);
+  } finally {
+    if (saved === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, saved);
+  }
+  lines.push(`\n${ng === 0 ? 'ALL PASS' : ng + ' NG'}  (${W}x${H})`);
+  document.getElementById('result').textContent = lines.join('\n');
+})();
+</script>
+</body>
+</html>

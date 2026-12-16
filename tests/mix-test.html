@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ごちゃまぜやさん 動作テスト</title>
+<style>body{font-family:sans-serif;font-size:13px} iframe{border:1px solid #ccc}</style>
+</head>
+<body>
+<!--
+  開発用（公開しない）：🎪 ごちゃまぜやさん（Phase 3c）を 本物の画面（iframe）で操作して確かめる。
+  ひらく条件・9つの段の注文/計算/表示/読み上げ・同じ段が続かない・お店の記録を変えない・ふつうのお店に もどったとき・保存/再読みこみ/テストモード・マイク・画面におさまるか。
+  ※ この画面を開いたブラウザの記録（localStorage）を一時的に書きかえ、最後に元へもどす。
+  結果は #result（headless Chrome の --dump-dom で読める）。?size=1024x600 で画面サイズを変えられる。
+-->
+<pre id="result">running</pre>
+<iframe id="f"></iframe>
+<script>
+(async () => {
+  const KEY = 'kuku-renshu-v1';
+  const saved = localStorage.getItem(KEY);
+  const q = new URLSearchParams(location.search);
+  const [W, H] = (q.get('size') || '1280x800').split('x').map(Number);
+  const f = document.getElementById('f');
+  f.style.width = W + 'px'; f.style.height = H + 'px';
+  const lines = []; let ng = 0;
+  const ok = (c, m) => { if (!c) ng++; lines.push(`${c ? 'OK ' : 'NG '} ${m}`); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const load = () => new Promise((r) => { f.onload = () => setTimeout(r, 300); f.src = '../index.html?t=' + Date.now(); });
+  let G, $, D, micStarts = 0;
+  const spoken = [];
+  const attach = () => {
+    G = (s) => f.contentWindow.eval(s);
+    $ = (id) => f.contentDocument.getElementById(id);
+    D = f.contentDocument;
+    G('Voice').speak = (t) => { spoken.push(t); return Promise.resolve('skip'); };
+    const Mic = G('Mic'); const o = Mic.start; Mic.start = function () { micStarts++; return o.apply(this, arguments); };
+    const SR = f.contentWindow.SpeechRecognition || f.contentWindow.webkitSpeechRecognition;
+    if (SR) { const so = SR.prototype.start; SR.prototype.start = function () { micStarts++; return so.apply(this, arguments); }; }
+  };
+  const setData = (shops, extra = {}) => localStorage.setItem(KEY, JSON.stringify({ version: 2, settings: {}, multiplication: { 5: { 3: { correct: 2 } } }, chain: {}, recitation: {}, recital: {}, sessions: [], shops, ...extra }));
+  const vis = (el) => !!el && !el.hidden && el.getClientRects().length > 0;
+  const card = (kind) => D.querySelector(`.town-shop.mix.${kind}`);
+  const raw = () => JSON.parse(localStorage.getItem(KEY));
+  const HIKI = ['', 'ぴき', 'ひき', 'びき', 'ひき', 'ひき', 'ぴき', 'ひき', 'ぴき', 'ひき'];
+  const PET = { 4: 'かわいい！ たいせつにするね！', 7: 'わあ、きれい！ ありがとう！', 8: 'すごい！ げんきに およいでね！' };
+  const FOODY = /おいし|いただき|ぺこぺこ|おなか|たべ|しょうひん|だすよ|できるように/;
+  const shopRec = (d, n, sel) => ({ deliveries: n, selected: sel, history: [{ time: 't', dan: d }], introSeen: true });
+
+  // 1つ注文を こなす（ならべる→かくにん→おとどけ）。その注文の様子を返す
+  async function serve() {
+    const S = G('Shop.state');
+    const dan = S.dan, n = S.order;
+    const SH = G('Shop.SHOPS').find((s) => s.dan === dan);
+    const r = { dan, n, bad: [] };
+    const orderText = $('shop-line').textContent, orderSaid = spoken[spoken.length - 1];
+    r.orderText = orderText;
+    const wantOrder = `を ${SH.counter ? `${n}${HIKI[n]}` : `${n}セット`} おねがい！`;
+    if (!orderText.endsWith(wantOrder)) r.bad.push(`注文「${orderText}」`);
+    if (!orderText.endsWith(orderSaid)) r.bad.push(`読み上げ「${orderSaid}」≠画面`);
+    if (!vis($('shop-mixtag')) || !$('shop-mixtag').textContent.includes(SH.name)) r.bad.push(`お店の しるし「${$('shop-mixtag').textContent}」`);
+    if (!D.querySelector(`#shop-plates .plate-dish.${SH.dish}`)) r.bad.push('入れ物が その段のものでない');
+    for (let i = 0; i < n; i++) $('shop-add').click();
+    if (vis($('shop-deliver'))) r.bad.push('かくにん前に おとどけボタン');
+    $('shop-check').click(); await wait(10); $('shop-skip').click(); await wait(5);
+    const plates = [...D.querySelectorAll('#shop-plates .plate:not(.empty)')];
+    if (SH.legs) { if (!plates.every((p) => p.querySelectorAll('.food').length === 1 && p.querySelectorAll('.food .leg').length === dan)) r.bad.push('あしの数'); }
+    else if (!plates.every((p) => p.querySelectorAll('.food').length === dan)) r.bad.push('1セットの数');
+    if (dan === 7 && !plates.every((p) => new Set([...p.querySelectorAll('.food svg')].map((sv) => sv.querySelector('ellipse').getAttribute('fill'))).size === 7)) r.bad.push('インコ7色');
+    const badges = plates.map((p) => p.querySelector('.plate-badge').textContent).join();
+    if (badges !== Array.from({ length: n }, (_, i) => (i + 1) * dan).join()) r.bad.push(`累計 ${badges}`);
+    if ($('shop-eq').textContent !== `${dan} × ${n} ＝ ${dan * n}`) r.bad.push(`式 ${$('shop-eq').textContent}`);
+    const wantTotal = SH.legs ? `あしが ぜんぶで ${dan * n}ほん` : `ぜんぶで ${dan * n}${SH.unit}`;
+    if ($('shop-total').textContent !== wantTotal) r.bad.push(`合計 ${$('shop-total').textContent}`);
+    const e = G(`kukuEntry(${dan}, ${n})`);
+    if (spoken[spoken.length - 1] !== e.fullTtsText) r.bad.push(`式の読み上げ「${spoken[spoken.length - 1]}」`);
+    $('shop-deliver').click(); await wait(10);
+    const thanks = $('shop-line').textContent;
+    if (PET[dan] && thanks !== PET[dan]) r.bad.push(`お礼「${thanks}」`);
+    if (PET[dan] && FOODY.test([thanks, $('shop-thanks').textContent, orderText].join(' '))) r.bad.push('動物のお店に 食べ物のことば');
+    if (vis($('shop-unlock'))) r.bad.push('ごちゃまぜで 解放のおしらせが出た');
+    return r;
+  }
+
+  try {
+    // ---- 1) ひらく条件 ----
+    setData({ 2: shopRec(2, 3, 'leafy') });
+    await load(); attach();
+    $('btn-shop').click(); await wait(30);
+    ok(card('small') && card('small').classList.contains('closed') && /あと 1つの おみせ/.test(card('small').textContent), `1店だけ：ちいさな は まだ（「${card('small').querySelector('.town-mixnote').textContent}」）`);
+    ok(card('special').classList.contains('closed'), '1店だけ：スペシャル は まだ');
+    card('small').click(); await wait(20);
+    ok($('screen-town').classList.contains('active'), 'まだの カードを おしても 何も起きない');
+    ok(D.querySelectorAll('.town .town-shop').length === 11, 'お店えらびに 9店＋ごちゃまぜ2店');
+
+    setData({ 2: shopRec(2, 3, 'leafy'), 7: shopRec(7, 1, null), 9: shopRec(9, 0, null) });
+    await load(); attach();
+    $('btn-shop').click(); await wait(30);
+    ok(card('small').tagName === 'BUTTON' && !card('small').classList.contains('closed'), '2店で おとどけ：ちいさな ごちゃまぜやさん が ひらく');
+    ok(card('special').classList.contains('closed'), '2店：スペシャル は まだ');
+    const shops2 = JSON.stringify(raw().shops);
+    card('small').click(); await wait(30);
+    ok($('shop-title').textContent === 'ちいさな ごちゃまぜやさん' && !vis($('shop-intro')), 'ちいさな ごちゃまぜやさん が ひらく（紹介は出ない）');
+    const seq2 = [];
+    const bad2 = [];
+    for (let k = 0; k < 16; k++) {
+      const r = await serve(); seq2.push(r.dan); bad2.push(...r.bad.map((b) => `${r.dan}の段:${b}`));
+      $('shop-next').click(); await wait(5);
+    }
+    ok(seq2.every((d) => d === 2 || d === 7), `ちいさな：あそんだ段（2・7）だけ 出る（${seq2.join('')}）`);
+    ok(seq2.every((d, i) => i === 0 || d !== seq2[i - 1]), 'ちいさな：同じ段が つづかない');
+    ok(bad2.length === 0, `ちいさな：注文・計算・表示・読み上げ ${bad2.slice(0, 5).join(' / ')}`);
+    ok(seq2.slice(0, 4).every(() => true) && D.querySelector('.food-chip.on') !== null, '商品えらびが 出る');
+    // ※ お店えらびの画面は、記録のないお店に 空の記録（おとどけ0回）を つくる（Phase 2 から同じ）。それ以外は 変わらないこと
+    const s2 = JSON.parse(shops2), now2 = raw().shops;
+    ok(Object.keys(s2).every((k) => JSON.stringify(now2[k]) === JSON.stringify(s2[k])) && Object.keys(now2).filter((k) => !s2[k]).every((k) => now2[k].deliveries === 0 && now2[k].selected === null), 'ちいさな：お店の記録（おとどけ回数・えらんだ商品・履歴）は 変わらない');
+    ok(raw().town.mix.small === 16 && raw().town.mix.byDan['2'] + raw().town.mix.byDan['7'] === 16, `ちいさな：おとどけ回数を 町に記録（small ${raw().town.mix.small}）`);
+    ok(G('Store.shopOf(2)').selected === 'leafy', 'にんじんやさんで えらんだ「はっぱつき」を つかう');
+
+    // ---- 2) スペシャル：9つの段 ぜんぶ ----
+    const shops9 = {};
+    const SEL = { 1: 'gold', 2: 'sparkle', 3: 'mix', 4: 'kuro', 5: 'curry', 6: 'rainbow', 7: 'hat', 8: 'blue', 9: 'jewel' };
+    for (let d = 1; d <= 9; d++) shops9[d] = shopRec(d, d === 3 ? 6 : 8, SEL[d]);
+    setData(shops9, { town: { placed: [{ id: 'x', kind: 'shop7', c: 1, r: 1 }], buildings: ['shop7'] } });
+    await load(); attach();
+    $('btn-shop').click(); await wait(30);
+    ok(card('special').tagName === 'BUTTON', '9店すべて 6回以上：スペシャル ごちゃまぜやさん が ひらく');
+    const before9 = JSON.stringify(raw().shops);
+    card('special').click(); await wait(30);
+    ok($('shop-title').textContent === 'スペシャル ごちゃまぜやさん', 'スペシャル ごちゃまぜやさん が ひらく');
+    const seq9 = [], bad9 = [], used = {};
+    for (let k = 0; k < 60; k++) {
+      const r = await serve(); seq9.push(r.dan); bad9.push(...r.bad.map((b) => `${r.dan}の段:${b}`));
+      used[r.dan] = used[r.dan] || r.orderText;
+      $('shop-next').click(); await wait(5);
+    }
+    const kinds = [...new Set(seq9)].sort();
+    ok(kinds.join() === '1,2,3,4,5,6,7,8,9', `スペシャル：1〜9の段が ぜんぶ出る（${kinds}）`);
+    ok(seq9.every((d, i) => i === 0 || d !== seq9[i - 1]), `スペシャル：同じ段が つづかない（${seq9.slice(0, 20).join('')}…）`);
+    ok(bad9.length === 0, `スペシャル：9つの段の 注文・数え方・式・合計・読み上げ・お礼 ${bad9.slice(0, 6).join(' / ')}`);
+    const reuse = [1, 2, 4, 5, 6, 7, 8, 9].filter((d) => used[d]).every((d) => used[d].includes(G('Shop.SHOPS').find((s) => s.dan === d).items.find((it) => it.id === SEL[d]).label));
+    ok(reuse, `各お店で えらんだ商品を つかう（例：${used[4] || ''}／${used[7] || ''}）`);
+    ok(JSON.stringify(raw().shops) === before9, 'スペシャル：お店の記録は 1文字も 変わらない');
+    ok(raw().town.mix.special === 60 && raw().town.mix.small === 0, `スペシャル：町に記録（special ${raw().town.mix.special}）`);
+    ok(raw().town.placed.length === 1 && raw().town.placed[0].kind === 'shop7' && raw().town.buildings.length === 9, '町の配置は そのまま（建物は 9店コンプリートで 9つ）');
+
+    // ---- 3) ごちゃまぜの中で 商品を かえても お店の記録は変えない ----
+    const S = G('Shop.state');
+    const d0 = S.dan;
+    const other = [...D.querySelectorAll('#shop-foods .food-chip:not(.on):not(.locked)')][0];
+    other.click(); await wait(5);
+    const otherName = other.dataset.id && G('Shop.SHOPS').find((s) => s.dan === d0).items.find((it) => it.id === other.dataset.id).label;
+    ok($('shop-line').textContent.startsWith(`${otherName}を`) && spoken[spoken.length - 1] === $('shop-line').textContent, `ごちゃまぜの中で 商品を かえると 注文の文と読み上げが かわる「${$('shop-line').textContent}」`);
+    ok(G(`Store.shopOf(${d0})`).selected === SEL[d0] && raw().shops[String(d0)].selected === SEL[d0], 'ごちゃまぜで かえても お店で えらんだ商品は そのまま');
+
+    // ---- 4) ふつうのお店に もどる ----
+    $('shop-back').click(); await wait(20);
+    ok($('screen-town').classList.contains('active') && G('Shop.state.mix') === null, '← おみせタウン で ごちゃまぜを ぬける');
+    D.querySelector('.town-shop.open[data-dan="4"]').click(); await wait(20);
+    const d4 = G('Store.shopOf(4)').deliveries;
+    ok($('shop-title').textContent === 'しばいぬやさん' && !vis($('shop-mixtag')) && G('Shop.state.dan') === 4, 'ふつうの しばいぬやさん：タイトル・ごちゃまぜの しるし なし');
+    ok($('shop-line').textContent.includes('くろしば'), `ふつうのお店は お店で えらんだ商品（くろしば）「${$('shop-line').textContent}」`);
+    const mixBefore = JSON.stringify(raw().town.mix);
+    const r4 = await serve().catch(() => null);
+    ok(G('Store.shopOf(4)').deliveries === d4 + 1 && raw().shops['4'].deliveries === d4 + 1, 'ふつうのお店の おとどけは お店に記録（これまでどおり）');
+    ok(JSON.stringify(raw().town.mix) === mixBefore, 'ふつうのお店の おとどけは ごちゃまぜの回数を ふやさない');
+    void r4;
+
+    // ---- 5) 再読みこみ・テストモード ----
+    await load(); attach();
+    ok(G('Store.town.mix.special') === 60, '再読みこみ後も ごちゃまぜの回数が のこる');
+    G("Store.setSetting('testMode', true)");
+    $('btn-shop').click(); await wait(20); card('special').click(); await wait(20);
+    const t0 = JSON.stringify(raw());
+    for (let k = 0; k < 3; k++) { await serve(); $('shop-next').click(); await wait(5); }
+    ok(JSON.stringify(raw()) === t0, 'テストモード：ごちゃまぜで おとどけしても 端末の記録は 変わらない');
+    G("Store.setSetting('testMode', false)");
+    ok(G('Store.town.mix.special') === 60, 'テストモードを やめると もとの回数');
+
+    // ---- 6) 出題の しくみ（Phase 3d で つかう 重みづけ） ----
+    const seqW = []; let last = null;
+    for (let i = 0; i < 400; i++) { last = G(`Shop.pickMixDan([1,2,3,4,5,6,7,8,9], ${last})`); seqW.push(last); }
+    const cnt = seqW.reduce((m, d) => (m[d] = (m[d] || 0) + 1, m), {});
+    ok(Object.keys(cnt).length === 9 && Object.values(cnt).every((c) => c > 20), `重みなし：どの段も まんべんなく（${Object.values(cnt).join(',')}）`);
+    ok(seqW.every((d, i) => i === 0 || d !== seqW[i - 1]), '重みなし：同じ段が つづかない');
+    ok(G('Shop.pickMixDan([5], 5)') === 5, 'えらべる段が 1つなら その段');
+    G('Shop.setMixWeight((d) => (d === 6 ? 50 : 1))');
+    let six = 0; last = null;
+    for (let i = 0; i < 200; i++) { last = G(`Shop.pickMixDan([1,2,3,4,5,6,7,8,9], ${last})`); if (last === 6) six++; }
+    G('Shop.setMixWeight()');
+    ok(six > 70 && six <= 100, `重みを つければ 出やすくできる（6の段 ${six}/200・つづけては出ない）`);
+    ok(G('Shop.pickMixDan.length') >= 2, '出題は 独立した関数');
+
+    // ---- 7) マイク・画面におさまるか ----
+    ok(micStarts === 0, `マイク起動 0回（${micStarts}）`);
+    $('btn-shop').click(); await wait(30);
+    const vw = f.contentWindow.innerWidth, vh = f.contentWindow.innerHeight;
+    const cards = [...D.querySelectorAll('.town .town-shop')].map((c) => c.getBoundingClientRect());
+    ok(cards.every((r) => r.bottom <= vh + 1 && r.right <= vw + 1), `お店えらび 11まいが 画面に おさまる（${W}×${H}）`);
+    card('small').click(); await wait(20);
+    const sideOk = [$('shop-mixtag'), $('shop-line'), $('shop-check')].every((el) => { const r = el.getBoundingClientRect(); return r.right <= vw + 1 && r.bottom <= vh + 1; });
+    ok(sideOk, 'ごちゃまぜの お店画面が おさまる');
+  } catch (e) {
+    ng++; lines.push('ERROR ' + e.message + '\n' + e.stack);
+  } finally {
+    if (saved === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, saved);
+  }
+  lines.push(`\n${ng === 0 ? 'ALL PASS' : ng + ' NG'}  (${W}x${H})`);
+  document.getElementById('result').textContent = lines.join('\n');
+})();
+</script>
+</body>
+</html>

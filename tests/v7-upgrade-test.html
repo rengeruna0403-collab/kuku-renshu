@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>公開版 v7 → 新しい版 更新テスト</title>
+<style>body{font-family:sans-serif;font-size:13px} iframe{border:1px solid #ccc;width:1280px;height:800px}</style>
+</head>
+<body>
+<!--
+  開発用（公開しない）：公開版 v7（f1ddbbc）の 保存データ（町・うら の記録が まだない形）で 新しい版を開き、記録が のこるか確かめる。
+  9店舗コンプリート・えらんだ商品・九九の成長・のぼり/くだり/ばらばらの完走・本番暗唱・セッション・設定。
+  ※ この画面を開いたブラウザの記録（localStorage）を一時的に書きかえ、最後に元へもどす。結果は #result。
+-->
+<pre id="result">running</pre>
+<iframe id="f"></iframe>
+<script>
+(async () => {
+  const KEY = 'kuku-renshu-v1';
+  const saved = localStorage.getItem(KEY);
+  const lines = []; let ng = 0;
+  const ok = (c, m) => { if (!c) ng++; lines.push(`${c ? 'OK ' : 'NG '} ${m}`); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const f = document.getElementById('f');
+  const load = () => new Promise((r) => { f.onload = () => setTimeout(r, 400); f.src = '../index.html?t=' + Date.now(); });
+  try {
+    // 公開版 v7 で 9店舗を コンプリートした 子どもの記録（v7 には town・ura が ない）
+    const SEL = { 1: 'gold', 2: 'sparkle', 3: 'fruit', 4: 'crown', 5: 'curry', 6: 'rainbow', 7: 'crown', 8: 'rainbow', 9: 'jewel' };
+    const shops = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => [d, { deliveries: 6 + d, selected: SEL[d], history: [{ time: '2026-12-01T10:00:00.000Z', dan: d, plates: 3, total: d * 3, food: SEL[d], animal: 'bear' }], introSeen: true }]));
+    const prob = (c, nh, h, lvl) => ({ attempts: c + 1, correct: c, correctWithoutHint: nh, correctWithHint: h, correctWithExternalHint: 0, manualCorrect: 0, recognitionErrors: 1, lastPracticed: '2026-12-10T09:00:00.000Z', recentResponseTimes: [1.2, 0.9], noHintDays: lvl === 3 ? ['2026-12-09', '2026-12-10'] : ['2026-12-10'], growthLevel: lvl });
+    const multiplication = {};
+    for (let d = 1; d <= 9; d++) { multiplication[d] = {}; for (let m = 1; m <= 9; m++) multiplication[d][m] = prob(3 + m, 2 + m, 1, d <= 5 ? 3 : 2); }
+    const v7 = {
+      version: 2,
+      settings: { voiceEnabled: true, soundEnabled: true, speechRate: 0.85, voiceName: '', level: 2, dan: 7, testMode: false, devTools: false, micMode: 'A' },
+      multiplication,
+      chain: { 5: { 9: true, '9-down': true, '9-random': true, 2: true }, 7: { 9: true, '9-random': true } },
+      recitation: { 5: { done: 2, withHint: 1, last: '2026-11-01T00:00:00.000Z' } },
+      recital: { 5: { count: 3, autoComplete: 1, last: '2026-12-01T00:00:00.000Z' } },
+      shops,
+      sessions: [{ sessionId: 's1', startedAt: '2026-12-10T09:00:00.000Z', endedAt: '2026-12-10T09:05:00.000Z', dan: 7, mode: 'chain', level: 2, order: 'random', events: [{ time: '2026-12-10T09:01:00.000Z', multiplier: 6, event: 'correct', via: 'voice', hint: 'none', responseTime: 1.1, retries: 0 }] }],
+    };
+    const before = JSON.stringify(v7);
+    localStorage.setItem(KEY, before);
+    await load();
+    const W = f.contentWindow, G = (s) => W.eval(s), $ = (id) => W.document.getElementById(id), D = W.document;
+    G('Voice').speak = () => Promise.resolve('skip');
+
+    // 読むだけでは 書きかえない
+    ok(localStorage.getItem(KEY) === before, '新しい版で ひらいても、何もしなければ 保存データは そのまま');
+    // 九九の記録・完走・本番暗唱・設定
+    const mNow = G('Store.data.multiplication');
+    ok([1, 2, 3, 4, 5, 6, 7, 8, 9].every((d) => [1, 2, 3, 4, 5, 6, 7, 8, 9].every((m) => Object.keys(multiplication[d][m]).every((k) => JSON.stringify(mNow[d][m][k]) === JSON.stringify(multiplication[d][m][k])))), '九九の成長記録（全81問・成長段階・ヒントなし成功日数 など）が そのまま');
+    ok(JSON.stringify(G('Store.data.chain')) === JSON.stringify(v7.chain) && JSON.stringify(G('Store.data.recital')) === JSON.stringify(v7.recital) && JSON.stringify(G('Store.data.recitation')) === JSON.stringify(v7.recitation), 'のぼり・くだり・ばらばら・ちょっとだけ の完走／本番暗唱 が そのまま');
+    ok(G('Store.data.sessions').length === 1 && G('Store.settings.dan') === 7 && G('Store.settings.level') === 2, '練習セッション・設定 が そのまま');
+    // お店
+    const shopsNow = G('Store.data.shops');
+    ok([1, 2, 3, 4, 5, 6, 7, 8, 9].every((d) => JSON.stringify(shopsNow[d]) === JSON.stringify(shops[d])), '9店舗の おとどけ回数・えらんだ商品・履歴 が そのまま');
+    // 町：コンプリートした 9店舗の建物
+    ok(G('Store.town.buildings').length === 9 && G('Store.TOWN.BUILDINGS').every((k) => G(`Store.townAvailable('${k}')`) === 1), '町：コンプリートした 9店舗の建物を もっていて 置ける');
+    ok(G('Store.town.placed').length === 0 && G('Store.town.stock.flower') === 3, '町：さいしょは 空の町＋お花・木・ベンチ 各3こ');
+    ok(JSON.stringify(G('Store.ura')) === '{"problems":{},"done":{}}', 'うらの記録は 空から');
+
+    // 画面：メニューの ✨・お店えらび・ごちゃまぜやさん
+    [...D.querySelectorAll('#dan-picker button')].find((b) => /5/.test(b.textContent)).click(); await wait(200);
+    ok(!$('mark-up').hidden && !$('mark-down').hidden && !$('mark-random').hidden && $('mark-ura').hidden, '5のだん：のぼり・くだり・ばらばら（おもて）の ✨ が のこる');
+    D.querySelector('[data-go="top"]').click(); await wait(100);
+    $('btn-shop').click(); await wait(200);
+    ok(G("Shop.mixOpen('special')") && G("Shop.mixOpen('small')"), 'スペシャル・ちいさな ごちゃまぜやさん が ひらいている');
+    const sp = D.querySelector('.town-shop.mix.special');
+    ok(sp && sp.tagName === 'BUTTON', 'お店えらびの スペシャル ごちゃまぜやさん が おせる');
+    const minis = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => D.querySelectorAll(`.town-shop[data-dan="${d}"] .town-mini`).length);
+    ok(minis.every((n) => n === 4), `9店舗とも 4つの商品が でている（${minis.join(',')}）`);
+    D.querySelector('.town-shop.open[data-dan="4"]').click(); await wait(200);
+    ok(/おうかん しば/.test($('shop-line').textContent) && !D.querySelector('#shop-foods .food-chip.locked'), 'しばいぬやさん：えらんでいた「おうかん しば」・4つとも えらべる');
+    $('shop-back').click(); await wait(100);
+    sp.click(); await wait(200);
+    ok($('shop-title').textContent === 'スペシャル ごちゃまぜやさん', 'スペシャル ごちゃまぜやさん で あそべる');
+    $('shop-back').click(); await wait(100);
+    $('town-machi').click(); await wait(200);
+    ok(D.querySelectorAll('#machi-shops .machi-chip:not(:disabled)').length === 9, 'わたしの まち：9店舗の建物を かざりばこから えらべる');
+
+    // 何か1つ 保存したあとも ほかの記録は そのまま
+    D.querySelector('#machi-shops .machi-chip').click(); D.querySelector('.machi-cell[data-c="0"][data-r="0"]').click(); await wait(100);
+    const r = JSON.parse(localStorage.getItem(KEY));
+    ok(JSON.stringify(r.multiplication) === JSON.stringify(v7.multiplication) && JSON.stringify(r.chain) === JSON.stringify(v7.chain) && JSON.stringify(r.recital) === JSON.stringify(v7.recital) && JSON.stringify(r.shops) === JSON.stringify(v7.shops) && r.sessions.length === 1, '町に置いて 保存したあとも 九九・完走・本番暗唱・お店・セッションは 1文字も 変わらない');
+    ok(r.town.placed.length === 1 && r.town.buildings.length === 9 && r.ura, '町の配置・建物・うら が 保存に 加わる');
+    // 再読みこみ
+    await load();
+    ok(G('Store.town.placed').length === 1 && G('Store.town.buildings').length === 9 && G('Store.shopOf(9).selected') === 'jewel', '再読みこみ後も そのまま');
+  } catch (e) {
+    ng++; lines.push('ERROR ' + e.message + '\n' + e.stack);
+  } finally {
+    if (saved === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, saved);
+  }
+  lines.push(`\n${ng === 0 ? 'ALL PASS' : ng + ' NG'}`);
+  document.getElementById('result').textContent = lines.join('\n');
+})();
+</script>
+</body>
+</html>

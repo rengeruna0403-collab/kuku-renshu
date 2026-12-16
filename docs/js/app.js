@@ -48,16 +48,19 @@ function renderLevelPickers() {
   });
 }
 
-// ---------- 段のメニュー（4つのモード） ----------
-//   🔵 1もんずつ            … 問題をえらんで1問ずつ
-//   🟢 じゅんばんに 9もん   … アプリが1問ずつ読み上げ、のぼり／くだりの順に9問（支援ありの連続練習）
-//   🟣 ばらばら 9もん       … ×1〜×9 を毎回シャッフルして1回ずつ
-//   ⭐ みないで いえるかな？ … 本番暗唱。アプリは読み上げず、子どもが自分で最初から最後まで（recital.js）
+// ---------- 段のメニュー ----------
+//   学校の九九がんばり表に あわせた 4つ（大きいボタン）：
+//   ⬆️ のぼり / ⬇️ くだり … アプリが1問ずつ読み上げ、×1→×9 ／ ×9→×1 の順に9問
+//   🟣 ばらばら（おもて） … ×1〜×9 を毎回シャッフルして1回ずつ（式を見て 答えを言う）
+//   🟠 ばらばら（うら）   … 答えの数字だけを見て、九九の前半（「しちろく」）を言う。読み上げない（js/ura.js で判定）
+//   ほか（小さいボタン）：🔵 1もんずつ ／ ⭐ みないで いえるかな？（本番暗唱。recital.js）
 function openMenu() {
   stopPlay();
   const done = Store.data.chain[DAN] || {};
-  $('mark-seq').hidden = !(done[CHAIN_MAIN] || done[`${CHAIN_MAIN}-down`]);
+  $('mark-up').hidden = !done[CHAIN_MAIN];
+  $('mark-down').hidden = !done[`${CHAIN_MAIN}-down`];
   $('mark-random').hidden = !done[`${CHAIN_MAIN}-random`];
+  $('mark-ura').hidden = !(Store.ura.done[DAN] && Store.ura.done[DAN].count > 0);
   const box = $('chain-short');
   box.hidden = true;   // ちょっとだけ は開くたびに閉じた状態から
   box.innerHTML = '';
@@ -165,11 +168,16 @@ const P = {
 };
 
 const entryNow = () => kukuEntry(DAN, P.list[P.idx]);
+// 9もん つづけて（じゅんばん・ばらばら（おもて）・ばらばら（うら））
+const isNine = () => P.mode === 'chain' || P.mode === 'ura';
+
+// 🟠 ばらばら（うら）：選んだ段の ×1〜×9 を 重なりなく シャッフル
+function startUra() { startPlay('ura', shuffled(range(CHAIN_MAIN)), { order: 'random' }); }
 
 function startPlay(mode, list, { order = 'up' } = {}) {
   P.mode = mode;
-  P.order = mode === 'chain' ? order : 'up';
-  P.level = Store.settings.level;
+  P.order = mode === 'chain' ? order : mode === 'ura' ? 'random' : 'up';
+  P.level = mode === 'ura' ? null : Store.settings.level;   // うらは「みかた」を使わない（いつも 答えの数字だけ）
   P.list = list;
   P.idx = 0;
   P.done = 0;
@@ -177,9 +185,10 @@ function startPlay(mode, list, { order = 'up' } = {}) {
   P.micBroken = !Mic.supported;
   P.lastCorrectAt = 0;
   Store.beginSession({ dan: DAN, mode, level: P.level, order: P.order });
-  $('play-dots').style.visibility = mode === 'chain' ? 'visible' : 'hidden';
-  $('btn-play-back').textContent = mode === 'chain' ? 'おしまい' : '← もどる';
+  $('play-dots').style.visibility = isNine() ? 'visible' : 'hidden';
+  $('btn-play-back').textContent = isNine() ? 'おしまい' : '← もどる';
   $('play-dots').classList.toggle('numbered', mode === 'chain' && P.order !== 'random');
+  $('screen-play').classList.toggle('ura', mode === 'ura');
   show('play');
   resetProblem();
   ask();
@@ -207,7 +216,7 @@ function stopPlay() {
 
 function renderDots() {
   const box = $('play-dots');
-  if (P.mode !== 'chain') { box.innerHTML = ''; return; }
+  if (!isNine()) { box.innerHTML = ''; return; }
   box.innerHTML = P.list.map((_, i) => {
     const cls = i < P.done ? 'dot done' : i === P.idx ? 'dot now' : 'dot';
     // のぼり／くだりは、どの問題か分かるように番号を入れる（ばらばらは次が分からないように入れない）
@@ -233,6 +242,7 @@ function setMic(state) {
 // 🎤と「いってみよう」は、実際に受付中（onstart 済み）になってから出す
 function refreshMicUi() {
   if (P.phase !== 'listening') return;
+  if (P.mode === 'ura') { setMic(Mic.live ? 'on' : 'off'); if (Mic.live && !$('play-msg').textContent) setMsg('いってみよう'); return; }
   if (Mic.live) {
     setMic('on');
     if (!$('play-msg').textContent || $('play-msg').textContent === '🔊 きいてね') {
@@ -245,6 +255,7 @@ function refreshMicUi() {
 function nudgeCantHear(on) { $('btn-cant-hear').classList.toggle('nudge', on); }
 
 function renderQuestion({ reveal = false } = {}) {
+  if (P.mode === 'ura') { renderUra({ reveal }); return; }
   const e = entryNow();
   const showAnswer = reveal || P.level === 1;
   const audioOnly = P.level === 3 && !reveal;
@@ -261,7 +272,63 @@ function renderQuestion({ reveal = false } = {}) {
   $('btn-cant-hear').hidden = reveal || P.answered;
 }
 
+// 🟠 うら：まんなかに 答えの数字だけ。ヒント・正解のあとは「7 × 6」「しちろく」も
+//   waiting：マイクが聞ける状態になるまで 数字を出さない（言い始めの取りこぼしを ふせぐ）
+function renderUra({ reveal = false, waiting = false } = {}) {
+  const e = entryNow();
+  const rd = Ura.reading(e.dan, e.multiplier);
+  $('play-label').hidden = true;
+  const q = $('play-q');
+  q.hidden = false;
+  q.classList.remove('small');
+  q.innerHTML = waiting ? '<span class="ura-wait">・・・</span>' : `<span class="ura-num">${e.answer}</span>`;
+  $('play-reading').innerHTML = reveal && !waiting
+    ? `<span class="ura-eq">${e.dan} × ${e.multiplier}</span><span class="ura-yomi">${rd.text}</span>` : '';
+  $('btn-hint').hidden = reveal || P.answered || waiting;
+  $('btn-replay').hidden = true;   // うらは 問題を読み上げない
+  $('btn-cant-hear').hidden = reveal || P.answered || waiting;
+}
+
+async function askUra() {
+  const id = ++P.run;
+  closeRescue();
+  $('hint-box').hidden = true;
+  $('after-box').hidden = true;
+  $('solo-box').hidden = true;
+  P.hintStage = 0;
+  P.phase = 'locked';
+  renderUra({ waiting: true });
+  setMsg('');
+  setMic('off');
+  const e = entryNow();
+  const mm = micMode();
+  RawLog.setContext(`[${mm}] ura ${e.dan}×${e.multiplier}`);
+  RawLog.add('question', { ura: true, answer: e.answer, accepted: Ura.formsOf(e.dan, e.multiplier).accepted, micMode: mm, micConfig: Mic.config });
+  P.silence = 0;
+  P.retries = 0;
+  // マイク：答えを含む読み上げ（ヒント）のあとは 中身を捨てて開き直す。2問目以降も 毎回「聞ける状態」を確かめてから出す
+  if (!P.micBroken) {
+    Mic.configure({ continuous: MIC_MODES[mm].continuous, interimResults: MIC_MODES[mm].interimResults });
+    if (P.answerSpoken) Mic.flush(); else Mic.start();
+    P.answerSpoken = false;
+    const live = await Mic.whenLive(3000);
+    if (id !== P.run) return;
+    RawLog.add('uraShown', { liveAtShow: live });
+  }
+  // ここで はじめて 数字を出す。これより前に始まった音声区間（前の問題の答えの つづき 等）は つかわない
+  P.qStartAt = performance.now();
+  P.ttsEndAt = P.qStartAt;
+  P.qTime = P.qStartAt;
+  Perf.begin({ q: `${e.dan}×${e.multiplier}`, mode: 'ura', order: 'random', level: null, micMode: mm, judges: [], liveAtAsk: Mic.live });
+  renderUra();
+  P.phase = 'listening';
+  if (P.micBroken) { setMsg('いってみよう'); openRescue(true); return; }
+  if (!Mic.wanted) Mic.start();
+  refreshMicUi();
+}
+
 async function ask() {
+  if (P.mode === 'ura') { askUra(); return; }
   const id = ++P.run;
   closeRescue();
   $('hint-box').hidden = true;
@@ -331,6 +398,7 @@ function onMicLive() {
 // 確定した認識結果。segStart = その音声区間を最初に検知した時刻
 function onMicFinal(alts, segStart) {
   Perf.mark('final', { heard: alts[0] && alts[0].transcript });
+  if (P.mode === 'ura') { onUraFinal(alts, segStart); return; }
   if (P.phase !== 'speaking' && P.phase !== 'listening') return;
   const e = entryNow();
   const r = Judge.judge(alts, e);
@@ -359,6 +427,42 @@ function onMicFinal(alts, segStart) {
   else onUnclear(r);
 }
 
+// 🟠 うらの判定。数字を出す前に始まった音声区間は つかわない（前の問題の答えが あとから確定した 等）
+function onUraFinal(alts, segStart) {
+  if (P.phase !== 'listening') return;
+  const e = entryNow();
+  if (segStart < P.qStartAt) {
+    RawLog.add('uraStale', { heard: alts[0] && alts[0].transcript, beforeShowMs: Math.round(P.qStartAt - segStart) });
+    return;
+  }
+  const r = Ura.judge(alts, e);
+  // 開発用ログ：生の文字列・どの受け付ける読みで正解になったか
+  RawLog.add('judge', { ura: true, kind: r.kind, reason: r.reason || null, via: r.via || null, matched: r.matched || null, pair: r.pair || null, heard: r.heard, raw: alts.map((a) => [a.transcript, a.confidence]), candidates: Ura.explain(alts, e) });
+  const cur = Perf.list[Perf.list.length - 1];
+  if (cur && cur.judges) cur.judges.push({ kind: r.kind, reason: r.reason || null, heard: alts[0] && alts[0].transcript, matched: r.matched || null });
+  Perf.set({ kind: r.kind });
+  if (r.kind === 'A') onCorrect(false);
+  else if (r.kind === 'B') onOther(r);
+  else if (r.reason === 'read-number') onReadNumber(r);
+  else onUnclear(r);
+}
+
+// 🟠 出ている数字そのものを言った：まちがいにしない。音なしで「しきの ほうを いってみよう」
+function onReadNumber(r) {
+  const e = entryNow();
+  Store.recordUraUnheard(e.dan, e.multiplier, { heard: r.heard, reason: 'read-number' });
+  setMsg('しきの ほうを いってみよう♪', 'soft');
+  P.silence = 0;
+  P.retries++;
+}
+
+// 🟠 聞き取れないことが つづいたときだけの 救済の案内（いまの問題の読みは 出さない）
+function uraRescueTip() {
+  if (P.mode !== 'ura' || P.unclear < 2) return;
+  const ex = DAN === 2 ? 'さざんが く' : 'ににんが し';
+  setSub(`くくを ぜんぶ いっても いいよ（れい：「${ex}」）`);
+}
+
 function onMicSpeechStart() { Perf.mark('speechstart'); }
 // 発話検知の時刻は、読み上げ後に始まった区間（＝子どもの声）だけ記録する
 function onMicInterim(text, segStart) {
@@ -379,6 +483,7 @@ function onSilence() {
   setMsg('もういっかい きかせて♪', 'soft');
   setMic('tap');
   if (P.unclear >= 2) nudgeCantHear(true);
+  uraRescueTip();
 }
 
 function resumeListening() {
@@ -392,18 +497,21 @@ function resumeListening() {
 // 何か聞こえたが判定できない：不正解にしない。効果音なし。マイクは開いたまま
 function onUnclear(r) {
   const e = entryNow();
-  Store.recordUnheard(e.dan, e.multiplier, { heard: r.heard, reason: r.reason });
+  if (P.mode === 'ura') Store.recordUraUnheard(e.dan, e.multiplier, { heard: r.heard, reason: r.reason });
+  else Store.recordUnheard(e.dan, e.multiplier, { heard: r.heard, reason: r.reason });
   setMsg('もういっかい きかせて♪', 'soft');
   P.silence = 0;
   P.retries++;
   P.unclear++;
   if (P.unclear >= 2) nudgeCantHear(true);
+  uraRescueTip();
 }
 
 // 明確に別の答え：軽い「プッ♪」→ もういっかい♪ → 同じ問題をもう一度読む
 async function onOther(r) {
   const e = entryNow();
-  Store.recordOther(e.dan, e.multiplier, { value: r.value, heard: r.heard });
+  if (P.mode === 'ura') Store.recordUraOther(e.dan, e.multiplier, { pair: r.pair, value: r.value, reason: r.reason, heard: r.heard });
+  else Store.recordOther(e.dan, e.multiplier, { value: r.value, heard: r.heard });
   P.clean = false;
   P.unclear = 0;
   P.phase = 'locked';
@@ -411,8 +519,8 @@ async function onOther(r) {
   setMic('off');
   Sound.pu();
   setMsg('もういっかい♪', 'soft');
-  if (P.mode === 'chain' && P.done > 0) setSub(`${P.done}こ つづけて できたね！`);
-  await wait(OTHER_PAUSE[P.mode] || 900);
+  if (isNine() && P.done > 0) setSub(`${P.done}こ つづけて できたね！`);
+  await wait(OTHER_PAUSE[P.mode] || OTHER_PAUSE.chain);
   if (id !== P.run) return;
   ask();
 }
@@ -436,7 +544,9 @@ async function onCorrect(manual) {
   const seconds = P.ttsEndAt ? Math.max(0, (now - P.qTime) / 1000) : 0;
   const hint = P.hintUsed || P.level === 1 ? 'app' : 'none';
   P.answered = true;
-  const grew = Store.recordCorrect(e.dan, e.multiplier, { hint, seconds, retries: P.retries, manual });
+  let grew = null;
+  if (P.mode === 'ura') Store.recordUraCorrect(e.dan, e.multiplier, { hint, seconds, retries: P.retries, manual });
+  else grew = Store.recordCorrect(e.dan, e.multiplier, { hint, seconds, retries: P.retries, manual });
   if (hint !== 'none') P.clean = false;
 
   Sound.pinpon();   // 鳴り終わりは待たない
@@ -485,11 +595,23 @@ function onHint() {
   P.hintUsed = true;
   P.hintStage = 1;
   Store.recordHint(e.dan, e.multiplier, 'clue');
+  if (P.mode === 'ura') {
+    // 🟠 うら：「7 × ○」（○に はいる かずを かんがえる）
+    $('hint-clue').textContent = `${DAN} × ○`;
+    $('hint-note').textContent = `${DAN}のだん だよ。○は いくつかな？`;
+    $('btn-reveal').textContent = 'しきを みる';
+    $('hint-box').hidden = false;
+    $('btn-hint').hidden = true;
+    if (P.done > 0) setSub(`${P.done}こ つづけて できたね！`);
+    if (P.phase === 'paused' && !P.micBroken) resumeListening();
+    return;
+  }
+  $('btn-reveal').textContent = 'こたえをみる';
   $('hint-clue').textContent = hintClue(e.multiplier);
   $('hint-note').textContent = P.order === 'down' && e.multiplier <= 7 ? `${DAN}ずつ へるよ` : `${DAN}ずつ ふえるよ`;
   $('hint-box').hidden = false;
   $('btn-hint').hidden = true;
-  if (P.mode === 'chain' && P.done > 0) setSub(`${P.done}こ つづけて できたね！`);
+  if (isNine() && P.done > 0) setSub(`${P.done}こ つづけて できたね！`);
   // マイクはそのまま。思い出したらいつでも答えてよい
   if (P.phase === 'paused' && !P.micBroken) resumeListening();
 }
@@ -506,12 +628,14 @@ async function onRevealAnswer() {
   Store.recordHint(e.dan, e.multiplier, 'answer');
   renderQuestion({ reveal: true });
   setMsg('');
-  await Voice.speak(e.fullTtsText);
+  // うらは 前半（「しちろく」）だけを 読む
+  const say = P.mode === 'ura' ? Ura.reading(e.dan, e.multiplier).tts : e.fullTtsText;
+  await Voice.speak(say);
   if (id !== P.run) return;
   setMsg('いっしょに いってみよう♪', 'good');
   await wait(500);
   if (id !== P.run) return;
-  await Voice.speak(e.fullTtsText);
+  await Voice.speak(say);
   if (id !== P.run) return;
   await wait(400);
   if (id !== P.run) return;
@@ -553,7 +677,12 @@ function finishChain(completed) {
   const size = P.list.length;
   const main = size === CHAIN_MAIN;
   let title, icon = '✨';
-  if (completed) {
+  const ura = P.mode === 'ura';
+  if (ura) {
+    Store.recordUraDone(DAN, completed ? { completed: true, clean: P.clean } : { completed: false, count: P.done });
+    title = completed ? 'さいごまで できた！✨' : `${P.done}もん つづけて できたね！`;
+    if (!completed) icon = '🌷';
+  } else if (completed) {
     Store.recordChain(DAN, size, { completed: true, clean: P.clean, order: P.order });
     title = main ? 'さいごまで できた！✨' : (P.clean ? `${size}もん つづけて できた！✨` : `${size}もん さいごまで いえた！✨`);
   } else {
@@ -566,22 +695,22 @@ function finishChain(completed) {
 
   // 9もん完走：「こんどは じぶんで いってみる？」（⭐へ。任意）と「おしまい」を同じ大きさで
   const recitalOrder = P.order === 'down' ? 'down' : 'up';
-  $('done-recite').hidden = !(completed && main);
+  $('done-recite').hidden = !(completed && main) || ura;
   $('done-recite').onclick = () => Recital.open(recitalOrder);
   // ちょっとだけ れんしゅう：つぎの長さを任意で
   const steps = [...CHAIN_SHORT, CHAIN_MAIN];
   const next = completed && !main ? steps[steps.indexOf(size) + 1] : null;
-  $('done-next').hidden = !next;
+  $('done-next').hidden = !next || ura;
   $('done-next').textContent = next ? `${next}もんに してみる？` : '';
   $('done-next').onclick = () => startPlay('chain', next === CHAIN_MAIN ? orderedList('up') : range(next), { order: 'up' });
   const again = P.order === 'random' ? shuffled(range(CHAIN_MAIN)) : [...P.list];
   const againOrder = P.order;
-  $('done-again').onclick = () => startPlay('chain', againOrder === 'random' ? shuffled(range(CHAIN_MAIN)) : again, { order: againOrder });
+  $('done-again').onclick = ura ? startUra : () => startPlay('chain', againOrder === 'random' ? shuffled(range(CHAIN_MAIN)) : again, { order: againOrder });
   show('done');
 }
 
 function onPlayBack() {
-  if (P.mode === 'chain') {
+  if (isNine()) {
     if (P.done > 0) { finishChain(false); return; }
     openMenu();
   } else {
@@ -599,6 +728,7 @@ const PLAY_MIC_HANDLERS = {
   onSpeechStart: onMicSpeechStart,
   onNoSpeech: onSilence,
   onUnavailable: onMicUnavailable,
+  onEnded: () => { if (P.mode === 'ura' && P.phase === 'listening') setMic('off'); },
 };
 
 function init() {
@@ -607,8 +737,10 @@ function init() {
   document.querySelectorAll('[data-go="menu"]').forEach((b) => (b.onclick = openMenu));
 
   $('mode-single').onclick = openSelect;
-  $('mode-seq').onclick = () => openDir('seq');
+  $('mode-up').onclick = () => startPlay('chain', orderedList('up'), { order: 'up' });
+  $('mode-down').onclick = () => startPlay('chain', orderedList('down'), { order: 'down' });
   $('mode-random').onclick = () => startPlay('chain', shuffled(range(CHAIN_MAIN)), { order: 'random' });
+  $('mode-ura').onclick = startUra;
   $('mode-recital').onclick = () => openDir('recital');
   $('dir-up').onclick = () => onDir('up');
   $('dir-down').onclick = () => onDir('down');
@@ -643,6 +775,7 @@ function init() {
 
   Parent.init();
   Shop.init();
+  Machi.init();
   renderDanPicker();
   show('top');
 }

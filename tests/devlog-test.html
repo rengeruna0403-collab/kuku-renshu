@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>開発用ログ表示 テスト</title>
+<style>body{font-family:sans-serif;font-size:13px;margin:0} iframe{border:0;width:1280px;height:800px}</style>
+</head>
+<body>
+<!--
+  開発用（公開しない）：おうちのひと画面の 開発用ログ（タイムライン・生ログ）が、表面と うら面の判定記録が まざっていても こわれずに表示されるか。
+  tempo-harness.html（偽の音声認識）の上で 表面・うら面を練習してから 親画面を開く。
+  ?shot=1 のときは うら面のタイムラインを表示した状態で止める（スクリーンショット用。&view=raw で生ログ）。
+  ※ この画面を開いたブラウザの記録（localStorage）を一時的に書きかえ、最後に元へもどす。結果は #result。
+-->
+<pre id="result" style="position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden">running</pre>
+<iframe id="f" src="tempo-harness.html"></iframe>
+<script>
+(async () => {
+  const KEY = 'kuku-renshu-v1';
+  const saved = localStorage.getItem(KEY);
+  const q = new URLSearchParams(location.search);
+  const lines = []; let ng = 0;
+  const ok = (c, m) => { if (!c) ng++; lines.push(`${c ? 'OK ' : 'NG '} ${m}`); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn, ms = 8000) => { const t = performance.now(); while (performance.now() - t < ms) { if (fn()) return true; await wait(40); } return false; };
+  const f = document.getElementById('f');
+  try {
+    localStorage.setItem(KEY, JSON.stringify({ version: 2, settings: { dan: 7, devTools: true }, multiplication: {}, chain: {}, recitation: {}, recital: {}, sessions: [] }));
+    await until(() => f.contentWindow && f.contentWindow.__ready, 10000);
+    const W = f.contentWindow, G = (s) => W.eval(s), $ = (id) => W.document.getElementById(id), D = W.document;
+    const errors = [];
+    W.addEventListener('error', (e) => errors.push(e.message));
+    G("Store.setSetting('devTools', true)");
+    G('RawLog.clear()');
+    const say = (t, conf = 0.95) => W.__sim.say(t, { conf });
+    const listening = () => until(() => G('P.phase') === 'listening' && G('Mic.live'), 8000);
+    // 表面：ばらばら（おもて）で 1問 正解・1回 聞き取れない
+    [...D.querySelectorAll('#dan-picker button')].find((b) => /7/.test(b.textContent)).click(); await wait(200);
+    $('mode-random').click(); await listening();
+    say('あいうえお'); await wait(1200);
+    const [d1, m1] = [G('DAN'), G('P.list[P.idx]')];
+    say(String(d1 * m1)); await until(() => G('P.done') === 1, 4000);
+    $('btn-play-back').click(); await wait(300);
+    if ($('screen-done').classList.contains('active')) { $('done-end').click(); await wait(200); }
+    // うら面：数字そのもの・逆の順・ゆれの読みで正解・表示前の音声
+    $('mode-ura').click();
+    await until(() => G('P.phase') === 'listening' && D.querySelector('#play-q .ura-num'));
+    const [d, m] = [G('DAN'), G('P.list[P.idx]')];
+    say(G(`kukuEntry(${d}, ${m})`).answerText); await wait(1200);
+    if (d !== m) { say(G(`Ura.reading(${m}, ${d})`).text); await wait(1800); await until(() => G('P.phase') === 'listening' && D.querySelector('#play-q .ura-num')); }
+    G(`onUraFinal([{ transcript: 'まえの こえ', confidence: 0.9 }], P.qStartAt - 150)`);
+    say(G(`URA_ACCEPT[${d}][${m}]`).slice(-1)[0]); await until(() => G('P.done') === 1, 4000);
+    $('btn-play-back').click(); await wait(300);
+    if ($('screen-done').classList.contains('active')) { $('done-end').click(); await wait(200); }
+    D.querySelector('[data-go="top"]').click(); await wait(200);
+
+    // 親画面（開発用ツール）
+    $('btn-parent').click(); await wait(500);
+    ok($('screen-parent').classList.contains('active') && !$('dev-tools').hidden, '親画面と 開発用ツールが ひらく');
+    ok(errors.length === 0, `親画面を ひらいても エラーなし（${errors.join(' / ')}）`);
+    const raw = $('raw-log').innerHTML;
+    ok(/🟠うら/.test(raw) && /正解になった読み「<b>/.test(raw) && /聞こえた九九/.test(raw), '生ログ：うら面の判定（生の文字列・正解になった読み・聞こえた九九）');
+    ok(/read-number/.test(raw) && /reversed/.test(raw), '生ログ：うら面の 理由（数字そのもの・逆の順）');
+    ok(/表示前に始まった音声は判定しない/.test(raw) && /数字を表示（マイク受付中：はい）/.test(raw), '生ログ：表示前の音声・数字を表示');
+    ok(/読み一致/.test(raw) && /問題を除く/.test(raw), '生ログ：表面の判定も これまでどおり 表示');
+    ok(/interim|final/.test(raw) && /（0\.\d+）|\(0\.\d+\)/.test(raw), '生ログ：認識候補と確信度');
+    for (const v of ['all', 'key', 'recital']) {
+      $('raw-filter').value = v; $('raw-filter').onchange(); await wait(50);
+    }
+    ok(errors.length === 0, '生ログの しぼりこみ（ぜんぶ・主なもの・本番暗唱）で エラーなし');
+    $('raw-filter').value = 'key'; $('raw-filter').onchange();
+    // タイムライン：表面・うら面 どちらの問題を選んでも 表示できる
+    const opts = [...$('tl-pick').options];
+    const uraOpt = opts.find((o) => / ura /.test(o.textContent));
+    const omoteOpt = opts.find((o) => /chain-random/.test(o.textContent));
+    ok(!!uraOpt && !!omoteOpt, `タイムライン：表面・うら面の 問題が えらべる（${opts.length}問）`);
+    $('tl-pick').value = omoteOpt.value; $('tl-pick').onchange(); await wait(50);
+    ok(/読み上げ終了/.test($('tl-view').textContent) && /判定/.test($('tl-view').textContent), 'タイムライン：表面の問題（読み上げ終了・判定）');
+    $('tl-pick').value = uraOpt.value; $('tl-pick').onchange(); await wait(50);
+    const tl = $('tl-view').textContent;
+    ok(/数字を表示/.test(tl) && /🟠うら/.test(tl) && /マイク受付中で表示：はい/.test(tl) && /判定 A|判定 C|判定 B/.test(tl), 'タイムライン：うら面の問題（数字を表示したとき マイク受付中か・判定）');
+    ok(/数字を出してから \d+ms|数字を出す前/.test(tl), 'タイムライン：うら面は「数字を出してから ○ms」で 時刻を見られる');
+    ok(errors.length === 0, `タイムラインの 切りかえで エラーなし（${errors.join(' / ')}）`);
+    // コピー：ログを JSON にできる（クリップボードは 使えない環境もあるので、ボタンが 例外を出さないことと 中身を確かめる）
+    let copied = null;
+    try { Object.defineProperty(W.navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { copied = t; return Promise.resolve(); } } }); } catch (e) { /* noop */ }
+    $('btn-raw-copy').click(); await wait(100);
+    const parsed = copied ? JSON.parse(copied) : null;
+    ok(parsed && parsed.some((x) => x.type === 'judge' && x.ura && x.matched) && parsed.some((x) => x.type === 'judge' && !x.ura), `ログをコピー：表面・うら面の判定が 入った JSON（${parsed ? parsed.length : 0}件）`);
+    ok($('btn-raw-copy').textContent === 'コピーしました', 'コピーボタンの 表示');
+    // ほかの開発用表示も これまでどおり
+    $('btn-tl-refresh').click(); $('btn-raw-refresh').click(); await wait(50);
+    ok(errors.length === 0 && $('perf-table').innerHTML.length > 0 && $('ab-table').innerHTML.length > 0, 'テンポ計測・方式比較の 表示も これまでどおり');
+    if (q.get('shot')) {
+      const tgt = q.get('view') === 'raw' ? $('raw-log') : $('tl-view');
+      tgt.scrollIntoView({ block: 'start' });
+      document.body.dataset.ready = '1';
+      return;
+    }
+  } catch (e) {
+    ng++; lines.push('ERROR ' + e.message + '\n' + e.stack);
+  } finally {
+    if (!q.get('shot')) { if (saved === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, saved); }
+  }
+  lines.push(`\n${ng === 0 ? 'ALL PASS' : ng + ' NG'}`);
+  document.getElementById('result').textContent = lines.join('\n');
+})();
+</script>
+</body>
+</html>

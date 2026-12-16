@@ -45,11 +45,16 @@
 <section class="screen" id="screen-menu">
   <header class="bar"><button class="back" data-go="top">← もどる</button><span class="bar-title dan-title menu-dan"></span><span></span></header>
   <div class="center-wrap menu-wrap">
+    <!-- 学校の九九がんばり表の 4つ -->
     <div class="mode-grid">
-      <button class="mode-btn blue" id="mode-single"><span class="mode-ico">🔵</span><span class="mode-name">1もんずつ</span><span class="mode-sub">ひとつずつ れんしゅう</span></button>
-      <button class="mode-btn green" id="mode-seq"><span class="mode-ico">🟢</span><span class="mode-name">じゅんばんに 9もん</span><span class="mode-sub">1から9まで じゅんばんに</span><span class="step-mark" id="mark-seq" hidden>✨</span></button>
-      <button class="mode-btn purple" id="mode-random"><span class="mode-ico">🟣</span><span class="mode-name">ばらばら 9もん</span><span class="mode-sub">じゅんばんを まぜて れんしゅう</span><span class="step-mark" id="mark-random" hidden>✨</span></button>
-      <button class="mode-btn star" id="mode-recital"><span class="mode-ico">⭐</span><span class="mode-name">みないで いえるかな？</span><span class="mode-sub">さいしょから さいごまで じぶんで</span></button>
+      <button class="mode-btn green" id="mode-up"><span class="mode-ico">⬆️</span><span class="mode-name">のぼり</span><span class="mode-sub">×1 → ×9 じゅんばんに</span><span class="step-mark" id="mark-up" hidden>✨</span></button>
+      <button class="mode-btn blue" id="mode-down"><span class="mode-ico">⬇️</span><span class="mode-name">くだり</span><span class="mode-sub">×9 → ×1 じゅんばんに</span><span class="step-mark" id="mark-down" hidden>✨</span></button>
+      <button class="mode-btn purple" id="mode-random"><span class="mode-ico">🟣</span><span class="mode-name">ばらばら（おもて）</span><span class="mode-sub">しきを みて こたえを いう</span><span class="step-mark" id="mark-random" hidden>✨</span></button>
+      <button class="mode-btn orange" id="mode-ura"><span class="mode-ico">🟠</span><span class="mode-name">ばらばら（うら）</span><span class="mode-sub">こたえを みて しきを いう</span><span class="step-mark" id="mark-ura" hidden>✨</span></button>
+    </div>
+    <div class="mode-row2">
+      <button class="mode-small" id="mode-single">🔵 1もんずつ</button>
+      <button class="mode-small star" id="mode-recital">⭐ みないで いえるかな？</button>
     </div>
     <div class="menu-foot">
       <div class="level-row"><span class="level-label">みかた</span><div class="level-picker" aria-label="れんしゅうの しかた"></div></div>
@@ -150,10 +155,38 @@
 
 <!-- 🏪 九九のおみせタウン：お店えらび（マイクは使わない） -->
 <section class="screen" id="screen-town">
-  <header class="bar"><button class="back" id="town-back">← もどる</button><span class="bar-title">九九の おみせタウン</span><span></span></header>
+  <header class="bar"><button class="back" id="town-back">← もどる</button><span class="bar-title">九九の おみせタウン</span><button class="machi-entry" id="town-machi">🏡 わたしの まち</button></header>
   <div class="town">
     <p class="town-hint">どの おみせで あそぶ？</p>
     <div class="town-grid" id="town-grid"></div>
+    <div class="town-mixrow" id="town-mix"></div>
+  </div>
+</section>
+
+<!-- 🏡 わたしの まち：建物やかざりを 自由に置く（マイクは使わない・タップだけ） -->
+<section class="screen" id="screen-machi">
+  <header class="bar"><button class="back" id="machi-back">← おみせタウン</button><span class="bar-title">🏡 わたしの まち</span><span></span></header>
+  <div class="machi">
+    <div class="machi-stage">
+      <div class="machi-board">
+        <div class="machi-grid" id="machi-grid"></div>
+        <div class="machi-bubble" id="machi-bubble" hidden>
+          <span class="machi-bubble-name" id="machi-bubble-name"></span>
+          <div class="machi-bubble-btns">
+            <button class="machi-act move" id="machi-move">↔ うごかす</button>
+            <button class="machi-act store" id="machi-store">🧺 しまう</button>
+          </div>
+          <button class="machi-bubble-close" id="machi-bubble-close" aria-label="とじる">×</button>
+        </div>
+      </div>
+    </div>
+    <aside class="machi-box">
+      <div class="machi-hint-row"><p class="machi-hint" id="machi-hint"></p><button class="machi-cancel" id="machi-cancel" hidden>やめる</button></div>
+      <p class="machi-box-title">🧺 かざりばこ</p>
+      <div class="machi-chips" id="machi-decor"></div>
+      <p class="machi-box-title">🏪 おみせの たてもの</p>
+      <div class="machi-chips" id="machi-shops"></div>
+    </aside>
   </div>
 </section>
 
@@ -164,7 +197,7 @@
     <div class="shop-side">
       <div class="shop-customer">
         <div class="shop-animal" id="shop-animal"></div>
-        <div class="shop-bubble"><span class="shop-name" id="shop-name"></span><span class="shop-line" id="shop-line"></span></div>
+        <div class="shop-bubble"><span class="shop-mixtag" id="shop-mixtag" hidden></span><span class="shop-name" id="shop-name"></span><span class="shop-line" id="shop-line"></span></div>
       </div>
       <div class="shop-panel">
         <div class="shop-prep" id="shop-prep">
@@ -181,6 +214,7 @@
         </div>
         <button class="mid-btn shop-deliver" id="shop-deliver" hidden>🛵 おとどけする</button>
         <div class="shop-thanks" id="shop-thanks"></div>
+        <div class="shop-gift-mini" id="shop-gift-mini" hidden></div>
         <div class="shop-next-item" id="shop-next-item" hidden></div>
         <button class="mid-btn blue" id="shop-next" hidden>つぎの おきゃくさんを よぶ</button>
       </div>
@@ -199,6 +233,18 @@
       <div class="shop-unlock-btns">
         <button class="mid-btn green" id="shop-unlock-ok">やったね！</button>
         <button class="mid-btn blue" id="shop-unlock-use">つぎは これに する！</button>
+      </div>
+    </div>
+  </div>
+  <div class="shop-unlock shop-gift" id="shop-gift" hidden>
+    <div class="shop-unlock-card shop-gift-card">
+      <p class="shop-gift-title">🎁 プレゼント！</p>
+      <div class="shop-gift-ico" id="shop-gift-ico"></div>
+      <p class="shop-gift-line"><b id="shop-gift-name"></b> を もらったよ！</p>
+      <p class="shop-unlock-note">わたしの まちに かざれるよ</p>
+      <div class="shop-unlock-btns">
+        <button class="mid-btn green" id="shop-gift-go">🏡 まちに かざりに いく</button>
+        <button class="mid-btn blue" id="shop-gift-next">つぎの おきゃくさん</button>
       </div>
     </div>
   </div>
@@ -270,7 +316,7 @@
         ・練習の記録は、<b>この端末のこのブラウザの中だけ</b>に保存されます（ログインなし）。ほかの端末やブラウザとは同期しません。<br>
         ・ブラウザの「閲覧データの削除」をすると記録も消えます。iPad・iPhone では、Safari で開いたときとホーム画面から開いたときで記録が別になります。<br>
         ・このアプリは、音声や認識した文字を独自のサーバーへ送りません。ただし声を文字にする処理は、ブラウザの音声認識（Chrome は Google、Safari は Apple）が各社のサーバーで行います。<br>
-        ・記録には、聞き取れなかったときに認識された文字（例：「聞き取れず「…」」）や本番暗唱の認識結果も含まれます。不要になったら下の「成長記録をリセット」で消せます。
+        ・記録には、聞き取れなかったときに認識された文字（例：「聞き取れず「…」」）や本番暗唱の認識結果も含まれます。不要になったら下の「記録をリセット」で消せます（お店の記録と 🏡 わたしの まち も消えます）。
       </p>
       <div class="row">
         <button class="soft-btn" id="btn-export" type="button">記録をファイルに保存</button>
@@ -347,7 +393,7 @@
 
     <section class="card">
       <h2>リセット</h2>
-      <button class="soft-btn" id="btn-reset">成長記録をリセット</button>
+      <button class="soft-btn" id="btn-reset">記録をリセット（九九・お店・まち）</button>
     </section>
   </div>
 </section>
@@ -356,12 +402,14 @@
 
 <script src="js/data.js"></script>
 <script src="js/judge.js"></script>
+<script src="js/ura.js"></script>
 <script src="js/store.js"></script>
 <script src="js/perf.js"></script>
 <script src="js/env.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/recital.js"></script>
 <script src="js/shop.js"></script>
+<script src="js/machi.js"></script>
 <script src="js/parent.js"></script>
 <script src="js/app.js"></script>
 </body>

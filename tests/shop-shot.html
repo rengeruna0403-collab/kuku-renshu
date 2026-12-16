@@ -24,7 +24,7 @@
 (async () => {
   const html = await (await fetch('../index.html')).text();
   document.getElementById('app').innerHTML = html.slice(html.indexOf('<body>') + 6, html.indexOf('<script src="js/data.js">'));
-  for (const f of ['data', 'judge', 'store', 'perf', 'env', 'audio', 'recital', 'shop', 'parent', 'app']) {
+  for (const f of ['data', 'judge', 'ura', 'store', 'perf', 'env', 'audio', 'recital', 'shop', 'machi', 'parent', 'app']) {
     await new Promise((res, rej) => { const s = document.createElement('script'); s.src = `../js/${f}.js`; s.onload = res; s.onerror = rej; document.body.appendChild(s); });
   }
   init();
@@ -36,7 +36,50 @@
   const dan = +(q.get('dan') || 5);
   // 進み具合（テストモード中の一時コピーだけ）
   [1, 2, 3, 4, 5, 6, 7, 8, 9].forEach((d) => { const p = Store.shopOf(d); p.deliveries = +(q.get('deliveries') || 6); p.introSeen = true; });
-  if (state === 'town') { Store.shopOf(2).deliveries = 2; Store.shopOf(3).deliveries = 0; Store.shopOf(4).deliveries = 4; Store.shopOf(7).deliveries = 0; Store.shopOf(8).deliveries = 1; Store.shopOf(9).deliveries = 2; Shop.openTown(); document.body.dataset.ready = '1'; return; }
+  // 🏡 わたしの まち：?state=machi（空）| machi-set（いろいろ置いた町）| machi-hold（おく場所えらび）| machi-pick（ふきだし）| machi-move | machi-full（40マス）
+  //   &shops=0 で 建物なし
+  if (state.startsWith('machi')) {
+    if (q.get('shops') === '0') [1, 2, 3, 4, 5, 6, 7, 8, 9].forEach((d) => { Store.shopOf(d).deliveries = 0; });
+    const t = Store.town;
+    if (q.get('shops') !== '0') t.buildings = Store.TOWN.BUILDINGS.slice();
+    if (q.get('shops') === '0') t.buildings = [];
+    const put = (k, c, r) => Store.placeTown(k, c, r);
+    // &layout=shops（9店舗の建物だけ）| all（9店舗＋お花・木・ベンチ）
+    const SHOPS9 = [['shop1', 1, 0], ['shop2', 3, 0], ['shop3', 5, 0], ['shop4', 0, 2], ['shop5', 2, 2], ['shop6', 4, 2], ['shop7', 6, 2], ['shop8', 2, 4], ['shop9', 5, 4]];
+    const DECOR9 = [['tree', 0, 0], ['tree', 7, 0], ['tree', 7, 4], ['flower', 1, 4], ['flower', 4, 4], ['flower', 7, 2], ['bench', 6, 0], ['bench', 0, 4], ['bench', 3, 2]];
+    if (q.get('layout') === 'shops' || q.get('layout') === 'all') {
+      SHOPS9.forEach(([k, c, r]) => put(k, c, r));
+      if (q.get('layout') === 'all') DECOR9.forEach(([k, c, r]) => put(k, c, r));
+    } else if (state !== 'machi') {
+      put('shop7', 1, 1); put('shop4', 3, 1); put('shop6', 5, 1); put('shop5', 6, 3);
+      put('tree', 0, 0); put('tree', 7, 0); put('tree', 0, 4);
+      put('flower', 1, 3); put('flower', 2, 3); put('flower', 4, 3);
+      put('bench', 3, 3); put('bench', 4, 0);
+    }
+    // &decor=all：ごちゃまぜで もらう かざり 12種類を 各3こ もらって、あいているマスに 1こずつ置く
+    if (q.get('decor') === 'all') {
+      const ks = ['decor1', 'decor2', 'decor3', 'decor4', 'decor5', 'decor6', 'decor7', 'decor8', 'decor9', 'rainbow', 'fountain', 'ferris'];
+      ks.forEach((k) => Store.grantTown(k, 3));
+      const free = [];
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 8; c++) if (!Store.townAt(c, r)) free.push([c, r]);
+      ks.forEach((k, i) => { if (free[i * 2]) put(k, free[i * 2][0], free[i * 2][1]); });
+    }
+    if (state === 'machi-full') {
+      Store.grantTown('flower', 40); Store.grantTown('tree', 40);
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 8; c++) if (!Store.townAt(c, r)) put((c + r) % 3 ? 'flower' : 'tree', c, r);
+    }
+    Machi.open();
+    const tap = (sel) => document.querySelector(sel).click();
+    if (state === 'machi-hold') tap(`.machi-chip[data-kind="${q.get('hold') || 'shop1'}"]`);
+    const [pc, pr] = (q.get('pick') || '3,1').split(',');   // &pick=列,行（0から）で えらぶものを指定
+    if (state === 'machi-pick' || state === 'machi-move') tap(`.machi-cell[data-c="${pc}"][data-r="${pr}"]`);
+    if (state === 'machi-move') tap('#machi-move');
+    if (q.get('pickTop')) tap('.machi-cell[data-c="4"][data-r="0"]');
+    document.body.dataset.ready = '1';
+    return;
+  }
+  if (state === 'town' && q.get('allopen')) { Shop.openTown(); document.body.dataset.ready = '1'; return; }   // 9店ぜんぶ 6回（ごちゃまぜ 2店とも ひらく）
+  if (state === 'town') { Store.shopOf(1).deliveries = 0; Store.shopOf(5).deliveries = 0; Store.shopOf(6).deliveries = 0; Store.shopOf(2).deliveries = 2; Store.shopOf(3).deliveries = 0; Store.shopOf(4).deliveries = 4; Store.shopOf(7).deliveries = 0; Store.shopOf(8).deliveries = 1; Store.shopOf(9).deliveries = 2; Shop.openTown(); document.body.dataset.ready = '1'; return; }
   const sh = Store.shopOf(dan);
   if (q.get('item')) sh.selected = q.get('item');
   if (state === 'intro') sh.introSeen = false;
@@ -44,7 +87,14 @@
     const idx = Shop.SHOPS.find((s) => s.dan === dan).items.findIndex((it) => it.id === (q.get('unlock') || 'big'));
     sh.deliveries = Shop.UNLOCK_AT[idx] - 1;
   }
-  Shop.openShop(dan);
+  // &mix=small|special で ごちゃまぜやさん（dan の段の注文にする）
+  // &before=N：この注文の前までの ごちゃまぜの おとどけ回数（ちいさな＝その段、スペシャル＝全体）／&got=かざり,…：もう もらっている かざり
+  if (q.get('mix')) {
+    const m = Store.town.mix, nb = +(q.get('before') || 0);
+    if (q.get('mix') === 'small') { m.smallByDan[dan] = nb; m.small = nb; } else m.special = nb;
+    (q.get('got') || '').split(',').filter(Boolean).forEach((k) => Store.grantTown(k, 2));
+  }
+  if (q.get('mix')) { Shop.setMixWeight((d) => (d === dan ? 1 : 0)); Shop.openMix(q.get('mix')); Shop.setMixWeight(); } else Shop.openShop(dan);
   if (state === 'intro') { document.body.dataset.ready = '1'; return; }
   const S = Shop.state;
   const n = +(q.get('n') || 3);
@@ -69,6 +119,13 @@
     }
     if (state === 'delivered' || state === 'unlock') document.getElementById('shop-deliver').click();
     if (q.get('close')) document.getElementById('shop-unlock-ok').click();   // 解放のおしらせを とじたあと（NEW・つぎの商品）
+    // &gomachi=1：プレゼントから「まちに かざりに いく」／&place=列,行：そのまま置く（&town=all で 9店舗＋花木ベンチの町）
+    if (q.get('gomachi')) {
+      if (q.get('town') === 'all') { Store.town.buildings = Store.TOWN.BUILDINGS.slice(); [['shop1', 1, 0], ['shop2', 3, 0], ['shop3', 5, 0], ['shop4', 0, 2], ['shop5', 2, 2], ['shop6', 4, 2], ['shop7', 6, 2], ['shop8', 2, 4], ['shop9', 5, 4], ['tree', 0, 0], ['tree', 7, 0], ['tree', 7, 4], ['flower', 1, 4], ['flower', 4, 4], ['flower', 7, 2], ['bench', 6, 0], ['bench', 0, 4], ['bench', 3, 2]].forEach(([k, c, r]) => Store.placeTown(k, c, r)); }
+      const g = document.getElementById('shop-gift');
+      (g.hidden ? document.querySelector('#shop-gift-mini .shop-gift-go') : document.getElementById('shop-gift-go')).click();
+      if (q.get('place')) { const [c, r] = q.get('place').split(','); document.querySelector(`.machi-cell[data-c="${c}"][data-r="${r}"]`).click(); }
+    }
   }
   document.querySelectorAll('.plate').forEach((p) => { p.style.animation = 'none'; });
   document.body.dataset.ready = '1';

@@ -2,7 +2,7 @@
 // 方針：ネットワーク優先（つながっていれば常に最新を使う）。つながらないときだけ保存しておいた画面を出す。
 // 音声認識はブラウザがインターネット経由で行うため、オフラインでは使えない（画面が開けるだけ）。
 // ファイルを追加・改名したら ASSETS を直し、CACHE の番号を上げる。
-const CACHE = 'kuku-renshu-v7';
+const CACHE = 'kuku-renshu-v8';
 const ASSETS = [
   './',
   './index.html',
@@ -10,12 +10,14 @@ const ASSETS = [
   './manifest.webmanifest',
   './js/data.js',
   './js/judge.js',
+  './js/ura.js',
   './js/store.js',
   './js/perf.js',
   './js/env.js',
   './js/audio.js',
   './js/recital.js',
   './js/shop.js',
+  './js/machi.js',
   './js/parent.js',
   './js/app.js',
   './icons/icon-192.png',

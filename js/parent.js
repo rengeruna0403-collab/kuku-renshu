@@ -12,8 +12,9 @@ const Parent = (() => {
   const ORDER = { up: 'のぼり', down: 'くだり' };
   // セッションの練習名（じゅんばん・ばらばら・ちょっとだけ を区別）
   function modeLabel(s) {
+    if (s.mode === 'ura') return '🟠ばらばら（うら） 9もん';
     if (s.mode === 'chain') {
-      if (s.order === 'random') return '🟣ばらばら 9もん';
+      if (s.order === 'random') return '🟣ばらばら（おもて） 9もん';
       const size = (s.events.find((e) => e.size) || {}).size;
       if (size && size < CHAIN_MAIN) return `ちょっとだけ（${size}もん）`;
       return `🟢じゅんばんに 9もん（${ORDER[s.order] || 'のぼり'}）`;
@@ -21,6 +22,8 @@ const Parent = (() => {
     if (s.mode === 'recital') return `⭐みないで いえるかな？（${ORDER[s.order] || 'のぼり'}）`;
     return MODE[s.mode] || s.mode;
   }
+  // 🟠 ばらばら（うら）で ちがう九九を言ったときの 中身
+  const URA_OTHER = { reversed: '逆の順', 'other-multiplier': 'かける数が ちがう', 'other-dan': '段が ちがう', 'full-wrong-answer': '九九ぜんぶを言って 答えが ちがう' };
   const sec = (ms) => (typeof ms === 'number' ? `${(ms / 1000).toFixed(1)}秒` : '—');
 
   const CAUSE = {
@@ -94,7 +97,10 @@ const Parent = (() => {
           : `<button class="tiny ext ${e.hint === 'external' ? 'on' : ''}" data-s="${esc(s.sessionId)}" data-i="${i}">👋 おうちのひとがヒント</button>`;
         cls = 'ok';
         break;
-      case 'other_answer': what = `別の答え「${esc(e.transcript)}」`; break;
+      case 'other_answer': what = s.mode === 'ura'
+        ? `別の九九「${esc(e.transcript)}」${e.said ? `（${esc(e.said)} と聞こえた${URA_OTHER[e.reason] ? '・' + URA_OTHER[e.reason] : ''}）` : ''}`
+        : `別の答え「${esc(e.transcript)}」`; break;
+      case 'read_number': what = `出ている数字を そのまま「${esc(e.transcript)}」（不正解にせず「しきの ほうを いってみよう」と案内）`; cls = 'muted'; break;
       case 'recognition_failed': what = `聞き取れず「${esc(e.transcript)}」`; cls = 'muted'; break;
       case 'no_speech': what = '無音'; cls = 'muted'; break;
       case 'hint': what = e.stage === 'answer' ? '💡 こたえをみる' : '💡 ヒント（手がかり）'; cls = 'muted'; break;
@@ -195,10 +201,26 @@ const Parent = (() => {
     const chain = Store.data.chain[tabDan] || {};
     const rec = Store.data.recitation[tabDan];
     $('parent-chain').innerHTML =
-      `じゅんばん（のぼり）${chain[CHAIN_MAIN] ? '✓' : '—'}・じゅんばん（くだり）${chain[`${CHAIN_MAIN}-down`] ? '✓' : '—'}・ばらばら ${chain[`${CHAIN_MAIN}-random`] ? '✓' : '—'}・ちょっとだけ ${CHAIN_SHORT.map((s) => `${s}もん${chain[s] ? '✓' : '—'}`).join(' ')}<br>` +
+      `のぼり ${chain[CHAIN_MAIN] ? '✓' : '—'}・くだり ${chain[`${CHAIN_MAIN}-down`] ? '✓' : '—'}・ばらばら（おもて） ${chain[`${CHAIN_MAIN}-random`] ? '✓' : '—'}・ばらばら（うら） ${uraDoneText(tabDan)}・ちょっとだけ ${CHAIN_SHORT.map((s) => `${s}もん${chain[s] ? '✓' : '—'}`).join(' ')}<br>` +
       `⭐みないで いえるかな？：${recitalStats(tabDan)}` +
       ((sh) => (sh && sh.ready ? `<br>🏪 ${sh.name}：おとどけ ${Store.shopOf(tabDan).deliveries}回・できる商品 ${sh.items.filter((_, i) => Store.shopOf(tabDan).deliveries >= Shop.UNLOCK_AT[i]).map((it) => it.label).join('・')}` : ''))(Shop.SHOPS.find((x) => x.dan === tabDan)) +
-      (rec ? `<br>（旧）じぶんでいってみよう：できた ${rec.done}回（うちヒントあり ${rec.withHint}回）` : '');
+      (rec ? `<br>（旧）じぶんでいってみよう：できた ${rec.done}回（うちヒントあり ${rec.withHint}回）` : '') +
+      uraTable(tabDan);
+  }
+
+  // 🟠 ばらばら（うら）の記録（答えの数字を見て 九九の前半を言う。表面の成長記録とは別）
+  function uraDoneText(dan) {
+    const d = Store.ura.done[dan];
+    return d && d.count ? `✓ ${d.count}回（ヒントなし・まちがいなし ${d.clean}回）` : '—';
+  }
+  function uraTable(dan) {
+    const rows = MULTIPLIERS.map((m) => {
+      const q = Store.uraOf(dan, m);
+      return `<tr><td>${dan * m}<span class="note">（${dan}×${m}）</span></td><td>${q.correctWithoutHint}</td><td>${q.correctWithHint}</td><td>${q.correctWithExternalHint}</td><td>${q.attempts}</td><td>${q.recognitionErrors}</td><td>${q.readNumber}</td><td>${fmtDate(q.lastPracticed)}</td></tr>`;
+    }).join('');
+    return `<h4 class="ura-h">🟠 ばらばら（うら）の記録</h4><div class="table-wrap"><table>
+      <thead><tr><th>出た数字</th><th>ヒントなし<br>成功</th><th>アプリの<br>ヒントあり</th><th>おうちの<br>ヒントあり</th><th>判定<br>回数</th><th>聞き取れず</th><th>数字を<br>そのまま</th><th>最終練習</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>`;
   }
 
   function recitalStats(dan) {
@@ -429,6 +451,31 @@ const Parent = (() => {
     }).join('')}</tbody></table>`;
   }
 
+  // 判定ログ（judge）の中身。表面（Judge）と うら面（Ura：x.ura）で 候補の形が ちがうので 分けて表示する。
+  //   どちらでもない・欠けている項目があっても 例外を出さない（混在したログでも 表示が止まらない）
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const confText = (c) => (typeof c === 'number' && c > 0 ? `（${Math.round(c * 1000) / 1000}）` : '');
+  function uraReadText(r) {
+    if (!r) return '読めない';
+    if (r.number !== undefined) return `数 ${esc(r.number)}${r.loose ? '（同じ音）' : ''}`;
+    if (!r.pair) return '—';
+    const full = r.full ? (r.fullOk ? '・九九ぜんぶ（答えも正しい）' : `・九九ぜんぶ（答え ${esc(r.value)} が ちがう）`) : '';
+    return `${esc(r.pair[0])}×${esc(r.pair[1])}（${r.strength === 'weak' ? '弱い形：正解の裏付けだけ' : '強い形'}${r.form ? '「' + esc(r.form) + '」' : ''}${full}）`;
+  }
+  function judgeDetail(x, raw) {
+    const head = `判定 <b>${esc(x.kind)}</b>${x.reason ? '（' + esc(x.reason) + '）' : ''}${x.via ? ' via ' + esc(x.via) : ''}`;
+    if (x.ura) {
+      const extra = [
+        x.matched ? `正解になった読み「<b>${esc(x.matched)}</b>」` : '',
+        x.pair ? `聞こえた九九 ${esc(x.pair[0])}×${esc(x.pair[1])}` : '',
+      ].filter(Boolean).join('・');
+      return `🟠うら ${head}${extra ? '・' + extra : ''}<br>` + arr(x.candidates).map((c) =>
+        `Chrome raw ${raw(c.transcript)}${confText(c.confidence)} → 正規化 <code>${esc(c.normalized)}</code> → ${uraReadText(c.read)}${c.partial ? ' <span class="x">（いまの問題の読みの 途中まで）</span>' : ''}`).join('<br>');
+    }
+    return `${head}${x.fromTts ? ' <b class="warn">読み上げ中に始まった区間として扱った</b>' : ''}<br>` + arr(x.candidates).map((c) =>
+      `Chrome raw ${raw(c.transcript)}${confText(c.confidence)} → 正規化 <code>${esc(c.normalized)}</code> → 数 ${c.strict ?? '—'}（問題を除く [${arr(c.withoutPrompt).map(esc).join(', ')}]・読み一致 ${c.readingMatch ? '○' : '×'}・候補 [${arr(c.strictCandidates).join(', ')}]／同音 [${arr(c.looseCandidates).join(', ')}]）`).join('<br>');
+  }
+
   // 生ログを「問題」ごとに区切る
   function questionGroups() {
     const all = RawLog.list;
@@ -454,26 +501,32 @@ const Parent = (() => {
     if (!g) { $('tl-view').innerHTML = '<p class="note">練習すると、問題ごとのタイムラインが表示されます</p>'; return; }
     const t0 = g.head.t;
     const ttsEnd = (g.items.find((x) => x.type === 'ttsEnd') || {}).t;
+    // うら面は 読み上げない。かわりに「数字を出した時刻」を基準にする
+    const shown = (g.items.find((x) => x.type === 'uraShown') || {}).t;
     const rel = (t) => `${t - t0 >= 0 ? '+' : ''}${t - t0}ms`;
-    const flag = (t) => (ttsEnd === undefined ? '' : t < ttsEnd ? ' <b class="warn">← 読み上げ終了前</b>' : ` <span class="x">（読み上げ終了から ${t - ttsEnd}ms）</span>`);
+    const flag = (t) => (ttsEnd !== undefined
+      ? (t < ttsEnd ? ' <b class="warn">← 読み上げ終了前</b>' : ` <span class="x">（読み上げ終了から ${t - ttsEnd}ms）</span>`)
+      : shown !== undefined ? (t < shown ? ' <span class="x">← 数字を出す前</span>' : ` <span class="x">（数字を出してから ${t - shown}ms）</span>`) : '');
     const LABEL = {
       question: '問題', ttsRequest: '読み上げ 要求', ttsStart: '読み上げ 開始', ttsEnd: '読み上げ 終了', create: '認識 作成', configure: '認識 設定変更',
       startCall: 'recognition.start()', start: 'recognition onstart（受付開始）', audiostart: 'audiostart', soundstart: 'soundstart', speechstart: 'speechstart',
       speechend: 'speechend', soundend: 'soundend', audioend: 'audioend', result: 'result', judge: '判定', end: 'recognition onend', abort: 'abort', error: 'error',
+      uraShown: '🟠 数字を表示', uraStale: '🟠 表示前に始まった音声（判定しない）',
     };
-    $('tl-view').innerHTML = `<p class="note">${esc(g.head.ctx)}・方式 ${esc(g.head.micMode || 'A')}・設定 ${esc(JSON.stringify(g.head.micConfig || {}))}${ttsEnd !== undefined ? `・読み上げ終了 ${rel(ttsEnd)}` : ''}</p>
+    $('tl-view').innerHTML = `<p class="note">${esc(g.head.ctx)}・方式 ${esc(g.head.micMode || 'A')}・設定 ${esc(JSON.stringify(g.head.micConfig || {}))}${ttsEnd !== undefined ? `・読み上げ終了 ${rel(ttsEnd)}` : ''}${shown !== undefined ? `・数字を表示 ${rel(shown)}` : ''}</p>
       <table class="events"><tbody>${g.items.map((x) => {
         let detail = '';
-        if (x.type === 'question') detail = `正解 ${x.answer}（受け付ける読み ${(x.accepted || []).map(esc).join(' / ')}）`;
+        if (x.type === 'question') detail = `${x.ura ? '🟠うら：' : ''}正解 ${esc(x.answer)}（受け付ける読み ${arr(x.accepted).map(esc).join(' / ')}）`;
+        else if (x.type === 'uraShown') detail = `マイク受付中で表示：${x.liveAtShow ? 'はい' : '<b class="warn">いいえ（3秒待っても受付が始まらなかった）</b>'}`;
+        else if (x.type === 'uraStale') detail = `${rawShow(x.heard)}（数字を出す ${esc(x.beforeShowMs)}ms 前に始まった区間）`;
         else if (x.type === 'ttsRequest' || x.type === 'ttsStart') detail = `「${esc(x.text)}」`;
         else if (x.type === 'ttsEnd') detail = `「${esc(x.text)}」（${esc(x.how)}）`;
         else if (x.type === 'create') detail = `#${x.rec} continuous=${x.continuous} interim=${x.interimResults} maxAlternatives=${x.maxAlternatives} lang=${esc(x.lang)}`;
         else if (x.type === 'result') {
-          detail = `#${x.rec} resultIndex ${x.resultIndex}／全${x.total}<br>` + x.results.map((rr) =>
-            `[${rr.i}] ${rr.isFinal ? '<b>final</b>' : 'interim'} 区間の最初の検知 ${rr.firstSeen !== undefined ? rel(rr.firstSeen) + flag(rr.firstSeen) : '—'}<br>　Chrome raw：${rr.alts.map(([t, c]) => `${rawShow(t)}${typeof c === 'number' && c > 0 ? `（${c}）` : ''}`).join(' / ')}`).join('<br>');
+          detail = `#${x.rec} resultIndex ${x.resultIndex}／全${x.total}<br>` + arr(x.results).map((rr) =>
+            `[${rr.i}] ${rr.isFinal ? '<b>final</b>' : 'interim'} 区間の最初の検知 ${rr.firstSeen !== undefined ? rel(rr.firstSeen) + flag(rr.firstSeen) : '—'}<br>　Chrome raw：${arr(rr.alts).map(([t, c]) => `${rawShow(t)}${typeof c === 'number' && c > 0 ? `（${c}）` : ''}`).join(' / ')}`).join('<br>');
         } else if (x.type === 'judge') {
-          detail = x.candidates.map((c) => `Chrome raw ${rawShow(c.transcript)} → 正規化 <code>${esc(c.normalized)}</code> → 数 ${c.strict ?? '—'}（問題を除く [${c.withoutPrompt.map(esc).join(', ')}]・候補 [${c.strictCandidates.join(', ')}]）`).join('<br>') +
-            `<br>→ 判定 <b>${x.kind}</b>${x.reason ? '（' + esc(x.reason) + '）' : ''}${x.fromTts ? ' <b class="warn">読み上げ中に始まった区間として扱った</b>' : ''}`;
+          detail = judgeDetail(x, rawShow);
         } else if (x.rec) detail = `#${x.rec}${x.error ? ' ' + esc(x.error) : ''}${x.autoRestart ? '（自動で開き直す）' : ''}`;
         const showFlag = ['speechstart', 'soundstart', 'start', 'startCall', 'speechend'].includes(x.type) ? flag(x.t) : '';
         return `<tr><td class="t">${rel(x.t)}</td><td><b>${esc(LABEL[x.type] || x.type)}</b>${showFlag}</td><td class="w">${detail}</td></tr>`;
@@ -486,25 +539,28 @@ const Parent = (() => {
     const all = RawLog.list;
     const caps = [...all].reverse().find((x) => x.type === 'caps');
     const results = all.filter((x) => x.type === 'result');
-    const maxReturned = results.reduce((m, x) => Math.max(m, ...x.results.map((r) => r.alts.length)), 0);
+    const maxReturned = results.reduce((m, x) => Math.max(m, ...arr(x.results).map((r) => arr(r.alts).length)), 0);
     $('raw-caps').innerHTML = caps
       ? `maxAlternatives 設定 ${caps.maxAlternativesSet} ／ Chrome が実際に返した候補数 最大 <b>${results.length ? maxReturned : '—'}</b>（結果 ${results.length}件）・continuous ${caps.continuous}・interimResults ${caps.interimResults}・phrases ${caps.hasPhrases ? 'あり' : 'なし'}・processLocally ${caps.hasProcessLocally ? 'あり' : 'なし'}`
       : 'まだ音声認識を開始していません';
     const f = $('raw-filter').value;
     let rows = all;
-    if (f === 'key') rows = all.filter((x) => ['question', 'result', 'judge', 'error', 'caps'].includes(x.type));
+    if (f === 'key') rows = all.filter((x) => ['question', 'result', 'judge', 'error', 'caps', 'uraShown', 'uraStale'].includes(x.type));
     if (f === 'recital') rows = all.filter((x) => String(x.ctx).startsWith('recital'));
     rows = rows.slice(-200).reverse();
     const t0 = all.length ? all[0].t : 0;
     $('raw-log').innerHTML = rows.length ? `<table class="events"><tbody>${rows.map((x) => {
       let detail = '';
       if (x.type === 'result') {
-        detail = `resultIndex ${x.resultIndex} / 全${x.total}<br>` + x.results.map((r) => `[${r.i}] ${r.isFinal ? '<b>final</b>' : 'interim'}：${fmtAlts(r.alts)}`).join('<br>');
+        detail = `resultIndex ${x.resultIndex} / 全${x.total}<br>` + arr(x.results).map((r) => `[${r.i}] ${r.isFinal ? '<b>final</b>' : 'interim'}：${fmtAlts(arr(r.alts))}`).join('<br>');
       } else if (x.type === 'judge') {
-        detail = `<b>${x.kind}</b>${x.reason ? '（' + esc(x.reason) + '）' : ''}${x.via ? ' via ' + esc(x.via) : ''}${x.fromTts ? ' ※読み上げ中に始まった区間' : ''}<br>` +
-          x.candidates.map((c) => `<code>${esc(c.transcript)}</code>(${c.confidence ? Math.round(c.confidence * 1000) / 1000 : '—'}) → 正規化 <code>${esc(c.normalized)}</code>・数 ${c.strict ?? '—'}・問題を除く [${c.withoutPrompt.map(esc).join(', ')}]・読み一致 ${c.readingMatch ? '○' : '×'}・候補 [${c.strictCandidates.join(', ')}]／同音 [${c.looseCandidates.join(', ')}]`).join('<br>');
+        detail = judgeDetail(x, rawShowLite);
       } else if (x.type === 'question') {
-        detail = `正解 ${x.answer}・受け付ける読み ${(x.accepted || []).map(esc).join(' / ')}`;
+        detail = `${x.ura ? '🟠うら：' : ''}正解 ${esc(x.answer)}・受け付ける読み ${arr(x.accepted).map(esc).join(' / ')}`;
+      } else if (x.type === 'uraShown') {
+        detail = `数字を表示（マイク受付中：${x.liveAtShow ? 'はい' : 'いいえ'}）`;
+      } else if (x.type === 'uraStale') {
+        detail = `表示前に始まった音声は判定しない：<code>${esc(x.heard)}</code>（${esc(x.beforeShowMs)}ms 前）`;
       } else if (x.type === 'error') {
         detail = esc(x.error);
       } else if (x.type === 'caps') {
@@ -681,7 +737,7 @@ const Parent = (() => {
     };
 
     $('btn-reset').onclick = () => {
-      if (!confirm('成長記録と練習セッションをすべて消します。よろしいですか？（設定は残ります）')) return;
+      if (!confirm('つぎの記録を すべて消します。もとには もどせません。\n\n・九九の記録（成長記録・練習セッション）\n・お店の記録（おとどけ回数・解放した商品）\n・🏡 わたしの まち の飾りや配置\n\nよろしいですか？（設定は残ります）')) return;
       Store.resetRecords();
       renderSessions();
       renderRecords();

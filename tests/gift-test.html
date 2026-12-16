@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>かざりの プレゼント 動作テスト</title>
+<style>body{font-family:sans-serif;font-size:13px} iframe{border:1px solid #ccc}</style>
+</head>
+<body>
+<!--
+  開発用（公開しない）：🎁 ごちゃまぜやさんの かざりの プレゼント（Phase 3d）を 本物の画面（iframe）で確かめる。
+  ちいさな＝その段2回めで かざり・そのあと1こずつ／スペシャル＝1・4・8回め／40こ上限／出題の重み／町へ行って置く・もどる／
+  ふつうのお店では もらえない／保存・再読みこみ・書き出し/読みこみ・テストモード／マイク・画面。
+  ※ この画面を開いたブラウザの記録（localStorage）を一時的に書きかえ、最後に元へもどす。結果は #result。?size=1024x600
+-->
+<pre id="result">running</pre>
+<iframe id="f"></iframe>
+<script>
+(async () => {
+  const KEY = 'kuku-renshu-v1';
+  const saved = localStorage.getItem(KEY);
+  const q = new URLSearchParams(location.search);
+  const [W, H] = (q.get('size') || '1280x800').split('x').map(Number);
+  const f = document.getElementById('f');
+  f.style.width = W + 'px'; f.style.height = H + 'px';
+  const lines = []; let ng = 0;
+  const ok = (c, m) => { if (!c) ng++; lines.push(`${c ? 'OK ' : 'NG '} ${m}`); document.getElementById('result').textContent = lines.join('\n') + '\n…running'; };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const load = () => new Promise((r) => { f.onload = () => setTimeout(r, 300); f.src = '../index.html?t=' + Date.now(); });
+  let G, $, D, micStarts = 0;
+  const spoken = [];
+  const attach = () => {
+    G = (s) => f.contentWindow.eval(s);
+    $ = (id) => f.contentDocument.getElementById(id);
+    D = f.contentDocument;
+    G('Voice').speak = (t) => { spoken.push(t); return Promise.resolve('skip'); };
+    const Mic = G('Mic'); const o = Mic.start; Mic.start = function () { micStarts++; return o.apply(this, arguments); };
+    const SR = f.contentWindow.SpeechRecognition || f.contentWindow.webkitSpeechRecognition;
+    if (SR) { const so = SR.prototype.start; SR.prototype.start = function () { micStarts++; return so.apply(this, arguments); }; }
+  };
+  const vis = (el) => !!el && !el.hidden && el.getClientRects().length > 0;
+  const raw = () => JSON.parse(localStorage.getItem(KEY));
+  const LABEL = { decor1: 'いちごばたけ', decor2: 'にんじんばたけ', decor3: 'ピクニックシート', decor4: 'いぬごや', decor5: 'おにぎり やたい', decor6: 'ロールケーキの かんばん', decor7: 'インコの とまりぎ', decor8: 'たこの いけ', decor9: 'クッキーの おうち', rainbow: 'にじ', fountain: 'ふんすい', ferris: 'かんらんしゃ' };
+  const shops9 = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => [d, { deliveries: 7, selected: null, history: [], introSeen: true }]));
+  const setData = (extra = {}) => localStorage.setItem(KEY, JSON.stringify({ version: 2, settings: {}, multiplication: { 5: { 3: { correct: 2 } } }, chain: {}, recitation: {}, recital: {}, sessions: [], shops: shops9, ...extra }));
+  const force = (d) => G(`Shop.setMixWeight((x) => (x === ${d} ? 1 : 0))`);
+  // いまの注文を こなして おとどけ。プレゼントの様子を返す
+  async function serve() {
+    const S = G('Shop.state');
+    for (let i = 0; i < S.order; i++) $('shop-add').click();
+    $('shop-check').click(); await wait(5); $('shop-skip').click(); await wait(5);
+    $('shop-deliver').click(); await wait(10);
+    const big = vis($('shop-gift')), mini = vis($('shop-gift-mini'));
+    return { dan: S.dan, big, name: big ? $('shop-gift-name').textContent : '', mini: mini ? $('shop-gift-mini').textContent.replace(/\s+/g, ' ').trim() : '', said: spoken[spoken.length - 1] };
+  }
+  // つぎの おきゃくさんを その段に する（前と同じ段は出ないので、同じなら いったん別の段を はさむ）
+  async function toDan(d) {
+    const S = G('Shop.state');
+    if (S.dan === d && S.phase === 'order') return;
+    if (S.dan === d) { force(d === 1 ? 2 : 1); $('shop-next').click(); await wait(5); }
+    force(d); $('shop-next').click(); await wait(5);
+    if (vis($('shop-gift'))) $('shop-gift').hidden = true;
+  }
+  async function next(d) { if (d) force(d); if (vis($('shop-gift'))) $('shop-gift-next').click(); else $('shop-next').click(); await wait(10); }
+
+  try {
+    setData();
+    await load(); attach();
+    const shopsBefore = JSON.stringify(raw().shops);
+
+    // ---- 1) ちいさな：その段の 2回めで はじめて もらう・そのあと 1こずつ ----
+    $('btn-shop').click(); await wait(20);
+    force(1); D.querySelector('.town-shop.mix.small').click(); await wait(20);
+    const order1 = [1, 2, 3, 4, 5, 6, 7, 8, 9], first = [], second = [], third = [];
+    for (let i = 0; i < 9; i++) { first.push(await serve()); await next(order1[(i + 1) % 9]); }
+    for (let i = 0; i < 9; i++) { second.push(await serve()); await next(i < 8 ? order1[i + 1] : 4); }
+    for (const d of [4, 7, 6]) { third.push(await serve()); await next([7, 6, 1][third.length - 1]); }
+    ok(first.every((r, i) => r.dan === i + 1 && !r.big && /あと 1かい/.test(r.mini)), `1回め：まだ もらわない・「あと 1かい ○○やさんの ちゅうもんで プレゼント」（例：${first[3].mini}）`);
+    ok(second.every((r, i) => r.dan === i + 1 && r.big && r.name === LABEL[`decor${i + 1}`]), `2回め：その段の かざりを はじめて もらう（${second.map((r) => r.name).join('・')}）`);
+    ok(second.every((r, i) => r.said === `プレゼント！ ${LABEL[`decor${i + 1}`]}を もらったよ`), '2回め：「プレゼント！ ○○を もらったよ」と読み上げ');
+    ok(third.every((r) => !r.big && r.mini.includes(`${LABEL[`decor${r.dan}`]} ＋1`)), `3回めから：1こずつ（小さく）「${third[0].mini}」`);
+    const t1 = G('Store.town');
+    ok([1, 2, 3, 5, 8, 9].every((d) => t1.stock[`decor${d}`] === 1) && [4, 7, 6].every((d) => t1.stock[`decor${d}`] === 2), '数：2回めで 1こ、3回めで 2こ');
+    ok(JSON.stringify(t1.mix.smallByDan) === JSON.stringify({ 1: 2, 2: 2, 3: 2, 4: 3, 5: 2, 6: 3, 7: 3, 8: 2, 9: 2 }) && t1.mix.small === 21, 'ちいさなの 回数（段ごと）を 町に記録');
+    ok(JSON.stringify(raw().shops) === shopsBefore, 'お店の記録（おとどけ回数・解放・えらんだ商品）は 変わらない');
+
+    // ---- 2) 町へ いって 置く → もどる ----
+    await serve();   // 1の段（3回め）→ 小さな おしらせ
+    const goMini = D.querySelector('#shop-gift-mini .shop-gift-go');
+    ok(!!goMini, '小さな おしらせにも「🏡 かざりに いく」');
+    goMini.click(); await wait(20);
+    ok($('screen-machi').classList.contains('active') && G('Machi.state.mode') === 'hold' && G('Machi.state.kind') === 'decor1', 'まちへ：もらった かざり（いちごばたけ）を えらんだ状態で ひらく');
+    ok($('machi-back').textContent === '← ちいさな ごちゃまぜやさん', `もどるボタン「${$('machi-back').textContent}」`);
+    D.querySelector('.machi-cell[data-c="2"][data-r="1"]').click(); await wait(10);
+    ok(G('Store.townAt(2, 1)') && G('Store.townAt(2, 1)').kind === 'decor1' && raw().town.placed.some((p) => p.kind === 'decor1'), 'もらった かざりを 置けた・保存された');
+    $('machi-back').click(); await wait(20);
+    ok($('screen-shop').classList.contains('active') && G('Shop.state.mix') === 'small' && $('shop-title').textContent === 'ちいさな ごちゃまぜやさん' && G('Shop.state.phase') === 'order', 'もどると ごちゃまぜやさんの つぎの おきゃくさん');
+    ok(vis($('shop-mixtag')) && !vis($('shop-gift')) && !vis($('shop-gift-mini')), 'もどったあと 表示が こわれていない');
+
+    // ---- 3) 大きな プレゼントから 町へ ----
+    await toDan(3);
+    G("Store.town.mix.smallByDan[3] = 1"); G("Store.town.unlocked = Store.town.unlocked.filter((k) => k !== 'decor3'); delete Store.town.stock.decor3");
+    const r3 = await serve();
+    ok(r3.big && r3.name === 'ピクニックシート', 'はじめての かざり：大きな プレゼント');
+    const pop = $('shop-gift').querySelector('.shop-unlock-card').getBoundingClientRect();
+    const vw = f.contentWindow.innerWidth, vh = f.contentWindow.innerHeight;
+    ok(pop.top >= 0 && pop.bottom <= vh && pop.left >= 0 && pop.right <= vw, `プレゼントが 画面に おさまる（${Math.round(pop.width)}×${Math.round(pop.height)}）`);
+    ok(vis($('shop-gift-go')) && vis($('shop-gift-next')), '「🏡 まちに かざりに いく」「つぎの おきゃくさん」');
+    $('shop-gift-go').click(); await wait(20);
+    ok(G('Machi.state.kind') === 'decor3', 'まちへ：ピクニックシートを えらんだ状態');
+    $('machi-back').click(); await wait(20);
+    ok(G('Shop.state.mix') === 'small' && G('Shop.state.phase') === 'order', 'もどって つづけられる');
+
+    // ---- 4) 40こ上限 ----
+    G("Store.grantTown('decor5', 40)");
+    const cnt5 = () => G("Store.town.stock.decor5 + Store.town.placed.filter((p) => p.kind === 'decor5').length");
+    ok(cnt5() === 40, 'いっぱいにして 40こ');
+    await toDan(5);
+    const r5 = await serve();
+    ok(!r5.big && /もう いっぱい（40こ）/.test(r5.mini) && cnt5() === 40, `40こなら ふえない「${r5.mini}」`);
+
+    // ---- 5) スペシャル：1・4・8回め ----
+    $('shop-back').click(); await wait(20);
+    G('Shop.setMixWeight()');
+    D.querySelector('.town-shop.mix.special').click(); await wait(20);
+    const smallBefore = JSON.stringify(G('Store.town.mix.smallByDan'));
+    const decorBefore = JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => G(`Store.town.stock.decor${d}`)));
+    const sp = [];
+    for (let i = 0; i < 11; i++) { sp.push(await serve()); await next(); }
+    const got = sp.map((r, i) => `${i + 1}:${r.big ? r.name : (r.mini.includes('＋1') ? '+1' : '-')}`);
+    ok(sp[0].big && sp[0].name === 'にじ' && sp[3].big && sp[3].name === 'ふんすい' && sp[7].big && sp[7].name === 'かんらんしゃ', `1回め にじ・4回め ふんすい・8回め かんらんしゃ（${got.join(' ')}）`);
+    ok([1, 2, 4, 5, 6].every((i) => !sp[i].big && /あと \dかい ちゅうもんで プレゼント/.test(sp[i].mini)), `そのあいだは「あと ○かいで プレゼント」（${sp[1].mini}）`);
+    ok([8, 9, 10].every((i) => !sp[i].big && sp[i].mini.includes('＋1')), `ぜんぶ もらったあとは 1こずつ（${sp[8].mini}／${sp[9].mini}）`);
+    const tS = G('Store.town');
+    ok(['rainbow', 'fountain', 'ferris'].every((k) => tS.unlocked.includes(k)) && ['rainbow', 'fountain', 'ferris'].reduce((a, k) => a + tS.stock[k], 0) === 6, 'スペシャルの かざり 3種類（3こ＋追加3こ）');
+    ok(tS.mix.special === 11 && JSON.stringify(tS.mix.smallByDan) === smallBefore, 'スペシャルは ちいさなの 段ごとの回数を ふやさない');
+    ok(decorBefore === JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => G(`Store.town.stock.decor${d}`))), 'スペシャルでは 段の かざりは ふえない');
+
+    // ---- 6) ふつうのお店では もらわない ----
+    $('shop-back').click(); await wait(20);
+    const townBefore = JSON.stringify(raw().town);
+    D.querySelector('.town-shop.open[data-dan="3"]').click(); await wait(20);
+    const rn = await serve();
+    ok(!rn.big && !rn.mini && JSON.stringify(raw().town) === townBefore, 'ふつうのお店の おとどけでは もらわない（町は 変わらない）');
+    ok(raw().shops['3'].deliveries === 8, 'ふつうのお店の おとどけは これまでどおり お店に記録');
+    $('shop-back').click(); await wait(20);
+
+    // ---- 7) 出題の重み（ちいさな：まだ もらっていない段を 少し出やすく） ----
+    G("Store.town.unlocked = Store.town.unlocked.filter((k) => !['decor2', 'decor6', 'decor8'].includes(k))");
+    ok(G('Shop.mixWeight(2, "small")') === 2 && G('Shop.mixWeight(1, "small")') === 1 && G('Shop.mixWeight(2, "special")') === 1, '重み：まだの段＝2・もらった段＝1・スペシャルは どれも1');
+    let last = null; const seq = [];
+    for (let i = 0; i < 900; i++) { last = G(`Shop.pickMixDan([1,2,3,4,5,6,7,8,9], ${last}, (d) => Shop.mixWeight(d, 'small'))`); seq.push(last); }
+    const c = seq.reduce((m, d) => (m[d] = (m[d] || 0) + 1, m), {});
+    const lockedAvg = (c[2] + c[6] + c[8]) / 3, otherAvg = (900 - c[2] - c[6] - c[8]) / 6;
+    ok(lockedAvg > otherAvg * 1.4 && Object.keys(c).length === 9, `まだの段（2・6・8）が 出やすい：平均 ${Math.round(lockedAvg)}回 vs ${Math.round(otherAvg)}回（ほかの段も 出る）`);
+    ok(seq.every((d, i) => i === 0 || d !== seq[i - 1]), '同じ段は つづかない');
+
+    // ---- 8) 保存・再読みこみ・書き出し/読みこみ・テストモード ----
+    const town1 = JSON.stringify(raw().town);
+    await load(); attach();
+    ok(JSON.stringify(G('Store.town')) === JSON.stringify(JSON.parse(town1)), '再読みこみ後も かざり・のこり・配置・回数が そのまま');
+    const file = G('Store.exportJSON()');
+    localStorage.removeItem(KEY);
+    await load(); attach();
+    f.contentWindow.__file = file;
+    ok(G('Store.importJSON(window.__file)').ok, '読みこみ 成功');
+    ok(JSON.stringify(G('Store.town')) === town1, '書き出し → 読みこみ で 町が そのまま もどる');
+    G("Store.setSetting('testMode', true)");
+    $('btn-shop').click(); await wait(20); D.querySelector('.town-shop.mix.small').click(); await wait(20);
+    const t0 = JSON.stringify(raw().town);
+    for (let i = 0; i < 4; i++) { await serve(); await next(); }
+    ok(JSON.stringify(raw().town) === t0, 'テストモード：プレゼントを もらっても 端末の記録は 変わらない');
+    G("Store.setSetting('testMode', false)");
+    ok(JSON.stringify(G('Store.town')) === town1, 'テストモードを やめると もとの町');
+
+    // ---- 9) マイク・画面 ----
+    ok(micStarts === 0, `マイク起動 0回（${micStarts}）`);
+    $('shop-back').click(); await wait(10);
+    $('town-machi').click(); await wait(20);
+    const box = D.querySelector('.machi-box');
+    ok(D.querySelectorAll('#machi-decor .machi-chip').length === 15, 'かざりばこに 15種類（はな・き・ベンチ＋段の9＋スペシャル3）');
+    const bb = box.getBoundingClientRect();
+    ok(bb.bottom <= f.contentWindow.innerHeight + 1 && box.scrollHeight > box.clientHeight && getComputedStyle(box).overflowY === 'auto', `かざりばこは 画面に おさまり、中で スクロールできる（中身 ${box.scrollHeight}px／見える ${box.clientHeight}px）`);
+    const lastChip = [...D.querySelectorAll('#machi-shops .machi-chip')].pop(); lastChip.scrollIntoView(); await wait(10);
+    const lb = lastChip.getBoundingClientRect(); ok(lb.bottom <= f.contentWindow.innerHeight + 1, 'スクロールすれば いちばん下の 建物も おせる');
+  } catch (e) {
+    ng++; lines.push('ERROR ' + e.message + '\n' + e.stack);
+  } finally {
+    if (saved === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, saved);
+  }
+  lines.push(`\n${ng === 0 ? 'ALL PASS' : ng + ' NG'}  (${W}x${H})`);
+  document.getElementById('result').textContent = lines.join('\n');
+})();
+</script>
+</body>
+</html>

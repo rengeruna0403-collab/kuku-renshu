@@ -67,7 +67,7 @@
     // ---- 2) タウン画面 ----
     $('btn-shop').click(); await wait(50);
     ok($('screen-town').classList.contains('active'), 'トップ → おみせタウン');
-    const cards = [...f.contentDocument.querySelectorAll('#town-grid .town-shop')];
+    const cards = [...f.contentDocument.querySelectorAll('#town-grid .town-shop:not(.mix)')];
     ok(cards.length === 9, `お店 9けん（${cards.length}）`);
     const open = cards.filter((c) => c.classList.contains('open')).map((c) => +c.dataset.dan);
     ok(open.join() === '1,2,3,4,5,6,7,8,9', `あそべるお店 1〜9 の順（${open}）`);

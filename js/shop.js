@@ -8,7 +8,10 @@
 //   5. おとどけの回数で商品がふえる（2・4・6回）。モチーフ（いちご・にんじん…）は変えず、種類が発展する
 //   商品は「つぎの おきゃくさんを まっている間」と「注文のあと、ならべはじめる前」に えらべる
 // 進み具合はお店ごとに Store.shopOf(段) に保存する。
-// ※ 将来の「ごちゃまぜやさん」（遊んだ段を混ぜる／全店の全商品で解放）はまだ作らない。
+// 🎪 ごちゃまぜやさん（Phase 3c）：注文ごとに 1つの段のお店を えらんで出す（1回の注文に 段を まぜない）。
+//   ちいさな＝おとどけしたことのあるお店が 2つ以上で ひらく・遊んだ段から／スペシャル＝9店すべて 6回以上で ひらく・1〜9の段から
+//   商品は 各お店で解放・えらんだものを使う。ごちゃまぜの中で えらびなおしても お店の記録は変えない（S.mixPick）。
+//   おとどけ回数は Store.town.mix に記録し、お店の おとどけ回数・解放は変えない。
 const Shop = (() => {
   const UNLOCK_AT = [0, 2, 4, 6];   // 商品の解放（おとどけ回数）
 
@@ -237,18 +240,46 @@ const Shop = (() => {
   // ---------- 状態 ----------
   // phase: 'order'（セットを用意）| 'counting'（数をかくにん中）| 'confirmed'（かくにんずみ）| 'delivered'（おとどけずみ）
   // fresh：いま解放されたばかりの商品（えらぶまで しるしをつける。保存はしない）
-  const S = { dan: 5, phase: 'order', animal: ANIMALS[0], order: 3, plates: 0, deck: [], lastAnimal: null, timer: null, run: 0, fresh: null };
+  // mix：null（ふつうのお店）| 'small' | 'special'（ごちゃまぜやさん）。mixPick：ごちゃまぜの中だけで えらんだ商品 { 段: 商品 }
+  const S = { dan: 5, phase: 'order', animal: ANIMALS[0], order: 3, plates: 0, deck: [], lastAnimal: null, timer: null, run: 0, fresh: null, mix: null, mixPick: {}, mixLast: null };
 
   const shop = () => shopOfDan(S.dan);
   const progress = () => Store.shopOf(S.dan);
   const items = () => shop().items.map((it, i) => ({ ...it, unlockAt: UNLOCK_AT[i] }));
   const unlocked = (it) => progress().deliveries >= it.unlockAt;
-  const item = () => items().find((it) => it.id === progress().selected && unlocked(it)) || items()[0];
+  const selectedId = () => (S.mix && S.mixPick[S.dan] ? S.mixPick[S.dan] : progress().selected);
+  const item = () => items().find((it) => it.id === selectedId() && unlocked(it)) || items()[0];
   // セットの数え方（ふつうは「3セット」。しばいぬ・たこは「3びき」）
   const sets = (n) => (shop().counter ? shop().counter(n) : `${n}セット`);
   // 商品をえらべるのは「注文のあと、ならべはじめる前」と「つぎの おきゃくさんを まっている間」だけ
   // （ならべている途中・数のかくにん中・おとどけ前に変わると、注文と画面が食いちがうため）
   const canPick = () => (S.phase === 'order' && S.plates === 0) || S.phase === 'delivered';
+
+  // ---------- 🎪 ごちゃまぜやさん ----------
+  const MIX = {
+    small: { name: 'ちいさな ごちゃまぜやさん', need: 2 },
+    special: { name: 'スペシャル ごちゃまぜやさん' },
+  };
+  const COMPLETE_AT = UNLOCK_AT[UNLOCK_AT.length - 1];   // 4つめの商品が出る おとどけ回数（コンプリート）
+  const playedDans = () => SHOPS.filter((s) => s.ready && Store.shopOf(s.dan).deliveries > 0).map((s) => s.dan);
+  const mixOpen = (kind) => (kind === 'small'
+    ? playedDans().length >= MIX.small.need
+    : kind === 'special' && SHOPS.every((s) => s.ready && Store.shopOf(s.dan).deliveries >= COMPLETE_AT));
+  const mixPool = (kind) => (kind === 'special' ? SHOPS.filter((s) => s.ready).map((s) => s.dan) : playedDans());
+  // 段の出やすさ：ちいさな ごちゃまぜやさんでは、まだ かざりを もらっていない段を 少し出やすく（2倍）。ランダムは のこす
+  const MIX_LOCKED_WEIGHT = 2;
+  const defaultMixWeight = (dan, kind) => (kind === 'small' && typeof Machi !== 'undefined' && Machi.danDecorLocked(dan) ? MIX_LOCKED_WEIGHT : 1);
+  let mixWeight = defaultMixWeight;
+  // つぎの注文の段をえらぶ：ふつうはランダム。前と同じ段は出さない（えらべる段が1つしかないときだけ同じ）
+  function pickMixDan(pool, last, weight = mixWeight, rand = Math.random) {
+    const cand = pool.length > 1 ? pool.filter((d) => d !== last) : pool.slice();
+    const ws = cand.map((d) => Math.max(0, Number(weight(d)) || 0));
+    const total = ws.reduce((a, b) => a + b, 0);
+    if (!(total > 0)) return cand[Math.floor(rand() * cand.length)];
+    let x = rand() * total;
+    for (let i = 0; i < cand.length; i++) { x -= ws[i]; if (x < 0) return cand[i]; }
+    return cand[cand.length - 1];
+  }
 
   // 1〜9 をまんべんなく出す（山札をシャッフル。同じ数が続かない）
   function nextOrder() {
@@ -346,7 +377,7 @@ const Shop = (() => {
     if (!it || !unlocked(it)) return;
     if (S.fresh === id) S.fresh = null;
     if (item().id === id) return;
-    Store.setShop(S.dan, { selected: id });
+    if (S.mix) S.mixPick[S.dan] = id; else Store.setShop(S.dan, { selected: id });
     if (S.phase === 'order') {
       // 注文のあと：お客さんの注文も その商品に言いなおす。読み上げ中の古い注文は止めてから読む
       renderPlates();
@@ -361,6 +392,11 @@ const Shop = (() => {
   function newCustomer() {
     S.run++;
     clearTimeout(S.timer);
+    if (S.mix) {
+      S.dan = pickMixDan(mixPool(S.mix), S.mixLast, (d) => mixWeight(d, S.mix));
+      S.mixLast = S.dan;
+      renderMixTag();
+    }
     S.animal = nextAnimal();
     S.order = nextOrder();
     S.plates = 0;
@@ -369,6 +405,8 @@ const Shop = (() => {
     $('shop-eq').textContent = '';
     $('shop-reading').textContent = '';
     $('shop-thanks').textContent = '';
+    $('shop-gift-mini').hidden = true;
+    $('shop-gift').hidden = true;
     renderCustomer('order', `${S.animal.hello} ${orderLine()}`);
     renderPlates();
     renderControls();
@@ -436,17 +474,64 @@ const Shop = (() => {
     S.phase = 'delivered';
     const before = progress().deliveries;
     const it = item();
-    Store.recordShopDelivery(S.dan, { dan: S.dan, plates: S.order, total: S.dan * S.order, food: it.id, animal: S.animal.id });
+    const entry = { dan: S.dan, plates: S.order, total: S.dan * S.order, food: it.id, animal: S.animal.id };
+    let gift = null;
+    if (S.mix) { Store.recordMixDelivery(S.mix, S.dan, entry); gift = Machi.giftAfterMix(S.mix, S.dan); }
+    else Store.recordShopDelivery(S.dan, entry);
     Sound.pinpon();
     renderCustomer('happy', shop().pet ? shop().pet.thanks : S.animal.thanks);
     $('shop-thanks').textContent = shop().legs
       ? `${it.label} ${sets(S.order)}、おとどけ できたね！`
       : `${it.label} ${S.dan * S.order}${shop().unit}、おとどけ できたね！`;
     // 新しい商品が増えたら、わかりやすく知らせる（えらぶのは子ども。今の好みは勝手に変えない）
-    const newly = items().find((x) => x.unlockAt > before && x.unlockAt <= progress().deliveries);
+    const newly = S.mix ? null : items().find((x) => x.unlockAt > before && x.unlockAt <= progress().deliveries);
     if (newly) S.fresh = newly.id;
     renderControls();
     if (newly) showUnlock(newly);
+    if (gift) showGift(gift);
+  }
+
+  // 🎁 プレゼント：はじめての かざりは 大きく、2こめからは パネルの中に 小さく
+  function showGift(g) {
+    const mini = $('shop-gift-mini');
+    mini.hidden = true;
+    if (g.kind && g.isNew) {
+      $('shop-gift-ico').innerHTML = Machi.kindSVG(g.kind);
+      $('shop-gift-name').textContent = Machi.label(g.kind);
+      $('shop-gift').dataset.kind = g.kind;
+      $('shop-gift').hidden = false;
+      Voice.speak(`プレゼント！ ${Machi.label(g.kind)}を もらったよ`);
+      return;
+    }
+    if (g.kind) {
+      mini.innerHTML = `<span class="shop-gift-mini-ico">${Machi.kindSVG(g.kind)}</span><span class="shop-gift-mini-text">🎁 ${Machi.label(g.kind)}<span class="nowrap">&nbsp;＋1</span></span><button class="shop-gift-go" data-kind="${g.kind}">🏡 かざりに いく</button>`;
+    } else if (g.hint) {
+      const what = g.hint.dan ? `${shopOfDan(g.hint.dan).name}の ちゅうもん` : 'ちゅうもん';
+      mini.innerHTML = `<span class="shop-gift-mini-text soft">🎁 あと ${g.hint.left}かい ${what}で プレゼント</span>`;
+    } else if (g.full) {
+      mini.innerHTML = `<span class="shop-gift-mini-ico">${Machi.kindSVG(g.full)}</span><span class="shop-gift-mini-text soft">${Machi.label(g.full)}は もう いっぱい（40こ）</span>`;
+    }
+    mini.hidden = false;
+    // もらったときは「つぎは ○○を…」の行を かくして、パネルを みじかく
+    $('shop-next-item').hidden = !!g.kind;
+    const go = mini.querySelector('.shop-gift-go');
+    if (go) go.onclick = () => goMachi(go.dataset.kind);
+  }
+
+  // まちへ（あとで ごちゃまぜやさんに もどれる）
+  function goMachi(kind) {
+    $('shop-gift').hidden = true;
+    S.run++;
+    clearTimeout(S.timer);
+    Voice.cancel();
+    Machi.open({ focus: kind, back: resumeMix, backLabel: S.mix ? MIX[S.mix].name : shop().name });
+  }
+  // まちから もどる：ごちゃまぜやさんの つづき（つぎの おきゃくさん）
+  function resumeMix() {
+    if (!S.mix) { openTown(); return; }
+    $('shop-title').textContent = MIX[S.mix].name;
+    show('shop');
+    newCustomer();
   }
 
   function showUnlock(it) {
@@ -494,7 +579,29 @@ const Shop = (() => {
         <span class="town-name">${sh.name}</span>
         <span class="town-got">${got.map((it) => `<span class="town-mini">${itemSVG(sh.dan, it.id)}</span>`).join('')}</span></button>`;
     }).join('');
-    $('town-grid').querySelectorAll('button.town-shop').forEach((b) => { b.onclick = () => openShop(+b.dataset.dan); });
+    $('town-mix').innerHTML = mixCards();
+    $('town-grid').querySelectorAll('button.town-shop[data-dan]').forEach((b) => { b.onclick = () => openShop(+b.dataset.dan); });
+    $('town-mix').querySelectorAll('button.town-shop[data-mix]').forEach((b) => { b.onclick = () => openMix(b.dataset.mix); });
+  }
+
+  // ごちゃまぜやさんの カード（まだ ひらいていなければ、あそびかたで ひらくことを やさしく伝える）
+  function mixCards() {
+    const icons = (dans) => dans.map((d) => { const it = shopOfDan(d).items[0]; return `<span class="mix-ico">${itemSVG(d, it.id)}</span>`; }).join('');
+    const played = playedDans().length;
+    const card = (kind, ico, note) => (mixOpen(kind)
+      ? `<button class="town-shop open mix ${kind}" data-mix="${kind}"><span class="town-ico mix-icos">${ico}</span><span class="mix-text"><span class="town-name">${MIX[kind].name}</span><span class="town-mixnote">${note}</span></span></button>`
+      : `<div class="town-shop mix ${kind} closed" aria-label="${MIX[kind].name}"><span class="town-ico mix-icos">${ico}</span><span class="mix-text"><span class="town-name">${MIX[kind].name}</span><span class="town-mixnote">${kind === 'small'
+        ? `あと ${MIX.small.need - played}つの おみせで あそぶと ひらくよ`
+        : 'ぜんぶの おみせで ぜんぶの しょうひんが でると ひらくよ'}</span></span></div>`);
+    return card('small', icons([1, 4, 7]), 'あそんだ おみせから ちゅうもん')
+      + card('special', icons([5, 6, 9]), '1〜9の だん ぜんぶから ちゅうもん');
+  }
+
+  // ごちゃまぜやさん：いまの注文が どのお店か
+  function renderMixTag() {
+    const tag = $('shop-mixtag');
+    tag.hidden = !S.mix;
+    if (S.mix) tag.innerHTML = `<span class="shop-mixtag-ico">${itemSVG(S.dan, shop().items[0].id)}</span>${shop().name}の ちゅうもん`;
   }
 
   // マイクを使わない画面に入るとき：暗唱練習のマイク（事前準備も含む）を確実に止める
@@ -506,6 +613,7 @@ const Shop = (() => {
   }
 
   function openTown() {
+    S.mix = null;   // ごちゃまぜやさんを でたら、ふつうのお店の状態に もどす
     S.run++;
     clearTimeout(S.timer);
     Voice.cancel();
@@ -518,6 +626,8 @@ const Shop = (() => {
     const sh = shopOfDan(dan);
     if (!sh || !sh.ready) return;
     stopPracticeMic();
+    S.mix = null;
+    renderMixTag();
     S.dan = dan;
     S.deck = [];
     S.lastAnimal = null;
@@ -525,9 +635,27 @@ const Shop = (() => {
     $('shop-title').textContent = sh.name;
     $('shop-unlock').hidden = true;
     $('shop-intro').hidden = true;
+    $('shop-gift').hidden = true;
     show('shop');
     newCustomer();
     if (!progress().introSeen) showIntro();
+  }
+
+  function openMix(kind) {
+    if (!MIX[kind] || !mixOpen(kind)) return;
+    stopPracticeMic();
+    S.mix = kind;
+    S.mixPick = {};
+    S.mixLast = null;
+    S.deck = [];
+    S.lastAnimal = null;
+    S.fresh = null;
+    $('shop-title').textContent = MIX[kind].name;
+    $('shop-unlock').hidden = true;
+    $('shop-intro').hidden = true;
+    $('shop-gift').hidden = true;
+    show('shop');
+    newCustomer();   // ごちゃまぜでは お店の紹介は出さない
   }
 
   function init() {
@@ -543,6 +671,8 @@ const Shop = (() => {
     $('shop-next').onclick = newCustomer;
     $('shop-unlock-ok').onclick = () => { $('shop-unlock').hidden = true; };
     $('shop-unlock-use').onclick = useFresh;
+    $('shop-gift-go').onclick = () => goMachi($('shop-gift').dataset.kind);
+    $('shop-gift-next').onclick = () => { $('shop-gift').hidden = true; newCustomer(); };
     $('shop-intro-ok').onclick = () => {
       $('shop-intro').hidden = true;
       Store.setShop(S.dan, { introSeen: true });
@@ -551,7 +681,11 @@ const Shop = (() => {
   }
 
   return {
-    init, openTown, openShop, SHOPS, UNLOCK_AT, LAYOUT, itemSVG, animalSVG,
+    init, openTown, openShop, openMix, SHOPS, UNLOCK_AT, LAYOUT, itemSVG, animalSVG,
+    MIX, mixOpen, mixPool, pickMixDan,
+    // Phase 3d 用：段の出やすさを かえる（引数なしで もとに もどす）
+    mixWeight: (d, kind) => mixWeight(d, kind),   // いまの 段の出やすさ（テスト用）
+    setMixWeight(fn) { mixWeight = typeof fn === 'function' ? fn : defaultMixWeight; },
     // 旧版との互換（5の段の商品一覧）
     get FOODS() { return shopOfDan(5).items.map((it, i) => ({ ...it, unlockAt: UNLOCK_AT[i] })); },
     get state() { return S; },
