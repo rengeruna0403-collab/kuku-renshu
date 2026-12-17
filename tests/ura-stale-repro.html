@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>うら：結果番号の使い回しで 正答が捨てられるかの 再現テスト</title>
+<style>body{font-family:sans-serif;font-size:13px} iframe{border:1px solid #ccc;width:1024px;height:600px}</style>
+</head>
+<body>
+<!--
+  開発用（公開しない・調査用）：アプリ本体は変えずに、tempo-harness.html の偽の音声認識の「話し方」だけを差しかえて確かめる。
+  ・マイクを開いたまま 問題をまたいで 結果の番号（resultIndex）が 0 から使い回されても、うら面で 正答が 続けて 受け付けられるか
+  ・前の問題の発声が 数字を出したあとに 確定しても（遅れて届いた結果・同じ確定の くり返し）、次の問題の答えに しないか
+  ・数字を出した直後の 即答を 受け付けるか
+  ・表面（ばらばら おもて）は 番号を使い回しても これまでどおりか
+  ※ Android 実機が こう動くかは このテストでは わからない（実機ログで確認する）。
+  ※ この画面を開いたブラウザの記録（localStorage）を一時的に書きかえ、最後に元へもどす。結果は #result（最後に PASS／NG の まとめ）。
+-->
+<pre id="result">running</pre>
+<iframe id="f"></iframe>
+<script>
+(async () => {
+  const KEY = 'kuku-renshu-v1';
+  const saved = localStorage.getItem(KEY);
+  const f = document.getElementById('f');
+  const lines = []; let ng = 0;
+  const out = (s) => { lines.push(s); document.getElementById('result').textContent = lines.join('\n') + '\n…running'; };
+  const check = (c, m) => { if (!c) ng++; out(`  ${c ? 'OK' : 'NG'}  ${m}`); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn, ms = 8000) => { const t = performance.now(); while (performance.now() - t < ms) { if (fn()) return true; await wait(20); } return false; };
+  let W_, G, $, D, sounds;
+
+  // Android を想定した 話し方：開いたままの認識で、発話ごとに results を作り直し、番号は いつも 0
+  const REUSE_SAY = `__sim.say = (text, { interimAfter = 300, finalAfter = 650, conf = 0.9 } = {}) => {
+    const r = FakeSR.live;
+    if (!r) { __sim.lost.push({ text, at: Math.round(performance.now()) }); return false; }
+    r._spoke = true;
+    r._pending = { 0: text };
+    const res = (fin) => Object.assign([{ transcript: text, confidence: fin ? conf : 0 }], { isFinal: fin });
+    setTimeout(() => { if (FakeSR.live !== r || r.interimResults === false) return; r._results = [res(false)]; r.onresult && r.onresult({ resultIndex: 0, results: r._results }); }, interimAfter);
+    setTimeout(() => {
+      if (FakeSR.live !== r) return;
+      r._pending = {};
+      r._results = [res(true)];
+      r.onresult && r.onresult({ resultIndex: 0, results: r._results });
+      if (!r.continuous || __sim.forceSingle) r._end();
+    }, finalAfter);
+    return true;
+  };`;
+  // 同じ確定（final）を もう一度 届ける（途中結果なし）。how=reuse なら 番号0、append なら 直前の番号
+  const DUP_FINAL = `__sim.dupFinal = () => {
+    const r = FakeSR.live; if (!r || !r._results || !r._results.length) return false;
+    const i = r._results.length - 1; const last = r._results[i];
+    r.onresult && r.onresult({ resultIndex: i, results: r._results });
+    return last && last[0] && last[0].transcript;
+  };`;
+
+  const load = async () => {
+    localStorage.setItem(KEY, JSON.stringify({ version: 2, settings: { dan: 7, devTools: true }, multiplication: {}, chain: {}, recitation: {}, recital: {}, sessions: [], shops: {} }));
+    await new Promise((r) => { f.onload = r; f.src = 'tempo-harness.html?t=' + Date.now(); });
+    W_ = f.contentWindow; G = (s) => W_.eval(s); $ = (id) => f.contentDocument.getElementById(id); D = f.contentDocument;
+    await until(() => W_.__ready, 10000);
+    W_.__sim.echo = false;   // 読み上げの こだまは 今回の調査と関係ないので 切る
+    G('RawLog').clear();
+    sounds = [];
+    const S = G('Sound'); ['pinpon', 'pu'].forEach((k) => { const o = S[k].bind(S); S[k] = () => { sounds.push(k); return o(); }; });
+  };
+  const start = async (mode, how, single = false) => {
+    await load();
+    if (how === 'reuse') G(REUSE_SAY);
+    G(DUP_FINAL);
+    W_.__sim.forceSingle = single;
+    [...D.querySelectorAll('#dan-picker button')].find((b) => /7/.test(b.textContent)).click(); await wait(200);
+    $(mode === 'ura' ? 'mode-ura' : 'mode-random').click();
+  };
+  const ready = (mode) => until(() => G('P.phase') === 'listening' && G('Mic.live') && (mode !== 'ura' || D.querySelector('#play-q .ura-num')), 8000);
+  const cur = () => [G('DAN'), G('P.list[P.idx]')];
+  const ura = (d, m) => G(`Ura.reading(${d}, ${m}).text`);
+  const stale = () => G("RawLog.list.filter(x => x.type === 'uraStale').length");
+
+  // 9問 続けて 正しく言う
+  async function nine(label, mode, how, single = false, delay = 400) {
+    await start(mode, how, single);
+    const res = []; let okCount = 0, manual = 0;
+    for (let k = 0; k < 9; k++) {
+      if (!(await ready(mode))) { res.push(`${k + 1}問目：出題されない`); break; }
+      const [d, m] = cur();
+      const said = mode === 'ura' ? ura(d, m) : String(d * m);
+      const done0 = G('P.done');
+      await wait(delay);
+      W_.__sim.say(said, { conf: 0.9 });
+      const ok = await until(() => G('P.done') > done0, 3000);
+      if (!ok && mode !== 'ura' && (d * m === d || d * m === m)) { manual++; G('onCorrect(true)'); await until(() => G('P.done') > done0, 3000); continue; }
+      if (!ok) { res.push(`${k + 1}問目 ${d}×${m}「${said}」→ 反応なし（uraStale ${stale()}件）`); break; }
+      okCount++;
+    }
+    return { okCount, manual, res };
+  }
+
+  try {
+    // ---- 1) 9問 続けて ----
+    for (const [how, name] of [['append', '番号がふつうに増える（PC の Chrome 型）'], ['reuse', '番号0を使い回す（Android で起きうる形）']]) {
+      out(`■ うら：${name}`);
+      const r = await nine('', 'ura', how);
+      check(r.okCount === 9, `9問 続けて 正しく言えば 9問とも 正解（${r.okCount}/9）${r.res.length ? ' ' + r.res.join(' ') : ''}`);
+      check(stale() === 0, `正しい答えが「数字を出す前の音声」として 捨てられない（uraStale ${stale()}件）`);
+      check(!sounds.includes('pu'), 'プッ♪ は 鳴らない');
+    }
+    out('■ うら：番号0を使い回すが、言うたびに 認識が終わって 開き直す');
+    { const r = await nine('', 'ura', 'reuse', true); check(r.okCount === 9, `9問とも 正解（${r.okCount}/9）`); }
+    out('■ 表面（ばらばら おもて）：番号0を使い回す（修正前と同じ動きか）');
+    { const r = await nine('', 'random', 'reuse'); check(r.okCount + r.manual === 9 && r.okCount >= 7, `答えが 段・かける数と同じ数（こだまと区別できないので もともと使わない）以外は 正解（正解 ${r.okCount}・手動 ${r.manual}）`); }
+
+    // ---- 2) 前の問題の 遅れて届いた結果を 次の問題の答えにしない ----
+    for (const how of ['append', 'reuse']) {
+      out(`■ うら（${how === 'reuse' ? '番号0を使い回す' : '番号がふつうに増える'}）：前の問題の 遅れて届いた結果`);
+      await start('ura', how);
+      await ready('ura');
+      let [d, m] = cur();
+      // 1問目：正解のあと すぐ（数字が変わる前に）前の問題の読みを 言いはじめ、確定は 次の数字が出てから
+      let done0 = G('P.done');
+      W_.__sim.say(ura(d, m), { conf: 0.9 });
+      await until(() => G('P.done') > done0, 3000);
+      const [pd, pm] = [d, m];
+      await wait(30);
+      W_.__sim.say(ura(pd, pm), { interimAfter: 60, finalAfter: 1400, conf: 0.95 });   // 数字が出る前に 始まって、出たあとに 確定
+      await ready('ura');
+      [d, m] = cur();
+      const shownAt = performance.now();
+      done0 = G('P.done');
+      const sBefore = stale();
+      await wait(1600);
+      check(G('P.done') === done0 && !sounds.includes('pu'), `数字を出す前に 始まった 前の問題の発声（${pd}×${pm}「${ura(pd, pm)}」）は、出たあとに 確定しても 正解にも プッ♪ にも しない`);
+      check(stale() > sBefore, `その発声は「数字を出す前の音声」として 記録される（uraStale +${stale() - sBefore}）`);
+      // 同じ確定の くり返し（途中結果なし）
+      const s2 = stale();
+      const dupText = G('__sim.dupFinal()');
+      await wait(300);
+      check(G('P.done') === done0 && !sounds.includes('pu'), `前の確定が もう一度 届いても（「${dupText}」）答えにしない${stale() > s2 ? '（uraStale として記録）' : ''}`);
+      // そのあと 正しく言えば 正解
+      W_.__sim.say(ura(d, m), { conf: 0.9 });
+      check(await until(() => G('P.done') > done0, 3000), `そのあと ${d}×${m}「${ura(d, m)}」と言えば 正解`);
+      // 数字を出した直後の 即答
+      await ready('ura');
+      [d, m] = cur();
+      done0 = G('P.done');
+      W_.__sim.say(ura(d, m), { interimAfter: 80, finalAfter: 350, conf: 0.9 });
+      check(await until(() => G('P.done') > done0, 3000), `数字を出した直後（すぐ 話しはじめた）の 即答も 正解（${d}×${m}）`);
+      void shownAt;
+    }
+  } catch (e) {
+    ng++; out('ERROR ' + e.message + '\n' + e.stack);
+  }
+  if (saved === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, saved);
+  document.getElementById('result').textContent = lines.join('\n') + `\n\n${ng === 0 ? 'ALL PASS' : ng + ' NG'}`;
+})();
+</script>
+</body>
+</html>

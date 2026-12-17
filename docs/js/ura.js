@@ -14,6 +14,11 @@
 //     ・区切りのない 2けた「76」（「七十六」や 答えの数字と まぎれるため）
 //     ・同じ音の ことば（午後＝ごご・葉っぱ＝はっぱ など。下の HOMOPHONES）
 //   九九ぜんぶ（「しちろく しじゅうに」）は、前半と答えの両方が合っているときだけ A。
+//   追加の形（A の裏付けだけ。B には使わない。いまの問題だけ）：
+//     ・数字とかなが まざった形「7ろく」「しち6」「4は」… 一覧の読みを その問題の中で「段｜かける数」に分け、片方だけ 数字（7・七）にした形。
+//       全81問で 1つの問題にしか ならない形だけ（MIXED_INDEX）。いまの判定で すでに 何かに読める形は 足さない。
+//     ・終わりの「が」「3 3が」「33が」「2人が」
+//     ・九九ぜんぶが 数字に なった形「7 6 42」「7642」… 前半も 答えも いまの問題と ぴったり同じ ときだけ
 const Ura = (() => {
   const squash = (s) => Judge.squash(s);
   const norm = (raw) => squash(Judge.clean(raw));
@@ -33,6 +38,7 @@ const Ura = (() => {
     '西': [2, 4], '肉': [2, 9], '国': [9, 2], '珊瑚': [3, 5], '誤算': [5, 3], '午餐': [5, 3],
     '語録': [5, 6], '白く': [4, 6], '私語': [4, 5], '死後': [4, 5], '資産': [4, 3], '試算': [4, 3],
     '櫛': [9, 4], '串': [9, 4], '敷く': [4, 9], '碌に': [6, 2],
+    '2人': [2, 2], '二人': [2, 2],
   };
 
   // 問題ごとの形（キャッシュ）
@@ -68,6 +74,74 @@ const Ura = (() => {
     return map;
   })();
 
+  // 九九の読みの中での 各数の 音（その問題の読みを「段｜かける数」に分ける 位置を さがすためだけに使う。発声の 読みとりには 使わない）
+  const SOUNDS = {
+    1: ['いん', 'いち', 'いっ'], 2: ['に', 'にん'], 3: ['さ', 'さん', 'ざん', 'さぶ'], 4: ['し', 'よん', 'よ'], 5: ['ご', 'ごっ'],
+    6: ['ろく', 'ろっ', 'ろ'], 7: ['しち', 'なな'], 8: ['は', 'はち', 'はっ', 'ぱ', 'わ', 'ぱち'], 9: ['く', 'きゅ', 'きゅう'],
+  };
+  // その問題の 受け付ける読みから 作る、数字とかなが まざった形（形 → 元の読み）
+  function mixedCandidates(dan, m) {
+    const f = formsOf(dan, m);
+    const has = (n, x) => SOUNDS[n].some((v) => squash(v) === x);
+    const out = {};
+    f.accepted.forEach((a) => {
+      for (let k = 1; k < a.length; k++) {
+        const x = a.slice(0, k), y = a.slice(k);
+        if (!has(dan, x) || !has(m, y)) continue;
+        [String(dan) + y, KANJI[dan] + y, x + String(m), x + KANJI[m]].forEach((w) => { const q = squash(w); if (!out[q]) out[q] = f.matchedBy[a] || a; });
+      }
+    });
+    return out;
+  }
+  // 全81問で 1つの問題にしか ならない まざった形（形 → { pair, from }）。はじめて使うときに作る
+  let MIXED = null;
+  function mixedIndex() {
+    if (MIXED) return MIXED;
+    const all = {};
+    for (let d = 1; d <= 9; d++) {
+      for (let n = 1; n <= 9; n++) {
+        Object.entries(mixedCandidates(d, n)).forEach(([w, from]) => { (all[w] = all[w] || []).push({ pair: [d, n], from }); });
+      }
+    }
+    MIXED = {};
+    Object.entries(all).forEach(([w, list]) => {
+      if (list.length !== 1) return;                         // 2問以上に なる形は 使わない
+      const [d, n] = list[0].pair;
+      if (read(w, kukuEntry(d, n), true) !== null) return;   // いまの判定で すでに 何かに読める形は 足さない
+      if (Judge.parseLoose(w) !== null) return;              // 数（同じ音の 補正を ふくむ）と まぎれる形も 足さない
+      MIXED[w] = list[0];
+    });
+    return MIXED;
+  }
+
+  // 追加の形（いまの問題だけ。A の裏付けだけ）
+  function extraForm(raw, s, entry) {
+    const d = entry.dan, n = entry.multiplier, dn = `${d}${n}`;
+    const cur = formsOf(d, n);
+    const mix = mixedIndex();
+    const mine = (w) => mix[w] && mix[w].pair[0] === d && mix[w].pair[1] === n;
+    // 「3 3が」：空白で区切った 1けた2つ ＋ が
+    const sepGa = String(raw || '').normalize('NFKC').trim().match(/^(\d)\s+(\d)\s*が$/);
+    if (sepGa && +sepGa[1] === d && +sepGa[2] === n) return { form: `${d} ${n}が`, tier: 'ga' };
+    const bases = [s];
+    if (s.length > 1 && s.endsWith('が')) bases.push(s.slice(0, -1));
+    for (const b of bases) {
+      if (mine(b)) return { form: b, tier: 'mixed', from: mix[b].from };
+      if (b !== s && (cur.strong.has(b) || cur.weak.has(b) || b === dn)) return { form: b, tier: 'ga' };
+    }
+    // 九九ぜんぶが 数字・まざった形に なった（前半も 答えも ぴったり同じ）。
+    // ただし 区切りのない 3けた以下の数字（「122」＝1×2＝2 とも 百二十二 とも 読める）は 数と まぎれるので つかわない
+    if (/^\d{1,3}$/.test(String(raw || '').normalize('NFKC').trim())) return null;
+    const heads = [...Object.keys(mix).filter(mine), ...cur.weak, dn];
+    for (const h of heads) {
+      if (h.length < s.length && s.startsWith(h)) {
+        const rest = s.slice(h.length).replace(/^が/, '');
+        if (answerMatches(rest, entry)) return { form: h, tier: 'full-digits', full: true, from: mine(h) ? mix[h].from : undefined };
+      }
+    }
+    return null;
+  }
+
   // 「7 6」のように 空白で区切った 1けた＋1けた（clean は空白を消すので、その前に見る）
   function separatedPair(raw) {
     const t = String(raw || '').normalize('NFKC').trim().match(/^(\d)\s+(\d)$/);
@@ -85,7 +159,7 @@ const Ura = (() => {
   //   { pair:[d,n], strength:'strong'|'weak', full:bool, fullOk:bool }  … 九九の前半（または ぜんぶ）
   //   { number:v }  … 数として読めた（答えの数字を言った など）
   //   null
-  function read(raw, entry) {
+  function read(raw, entry, noExtra) {
     const s = norm(raw);
     if (!s) return null;
     const sep = separatedPair(raw);
@@ -113,6 +187,11 @@ const Ura = (() => {
     }
     // 弱い形（いまの問題だけ）
     if (cur.weak.has(s) || s === `${entry.dan}${entry.multiplier}`) return { pair: [entry.dan, entry.multiplier], strength: 'weak', full: false, form: s };
+    // 追加の形（いまの問題だけ・A の裏付けだけ）
+    if (!noExtra) {
+      const ex = extraForm(raw, s, entry);
+      if (ex) return { pair: [entry.dan, entry.multiplier], strength: 'weak', full: !!ex.full, fullOk: ex.full ? true : undefined, form: ex.form, tier: ex.tier, from: ex.from };
+    }
     // 数として読める（答えの数字・ほかの数）
     if ((entry.acceptedReadings || []).map(squash).includes(s)) return { number: entry.answer };
     const v = Judge.parseNumber(raw);
@@ -148,7 +227,7 @@ const Ura = (() => {
     const isNumber = (r) => r && r.number !== undefined;
 
     // A-1：いちばん上の候補が 強い形で 正解
-    const ok = (r, alt, via) => ({ kind: 'A', heard: alt.transcript, via, matched: formsOf(entry.dan, entry.multiplier).matchedBy[r.form] || r.form });
+    const ok = (r, alt, via) => ({ kind: 'A', heard: alt.transcript, via, matched: r.from || formsOf(entry.dan, entry.multiplier).matchedBy[r.form] || r.form });
     if (isOk(r0) && r0.strength === 'strong') return ok(r0, top, r0.full ? 'full' : 'strong');
     // A-2：下の候補が 強い形で 正解（いちばん上が 高い確信度で 別の九九でなければ）
     const topIsSureOther = strongOther(r0) && c0 !== null && c0 >= 0.85;
@@ -164,7 +243,7 @@ const Ura = (() => {
       for (let i = 0; i < alts.length; i++) {
         const c = confOf(alts[i]);
         if (c !== null && c < 0.3) continue;
-        if (isOk(reads[i]) && reads[i].strength === 'weak') return ok(reads[i], alts[i], 'weak');
+        if (isOk(reads[i]) && reads[i].strength === 'weak') return ok(reads[i], alts[i], reads[i].tier || 'weak');
       }
     }
 
@@ -207,7 +286,7 @@ const Ura = (() => {
     return (alts || []).map((a) => ({ transcript: a.transcript, confidence: a.confidence, normalized: norm(a.transcript), read: read(a.transcript, entry), partial: partial(a.transcript, entry) }));
   }
 
-  return { judge, explain, reading, formsOf, read, HOMOPHONES, STRONG_INDEX };
+  return { judge, explain, reading, formsOf, read, mixedIndex, HOMOPHONES, STRONG_INDEX };
 })();
 
 if (typeof module !== 'undefined') module.exports = { Ura };

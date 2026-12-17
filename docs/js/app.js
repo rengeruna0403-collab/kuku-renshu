@@ -396,9 +396,10 @@ function onMicLive() {
 }
 
 // 確定した認識結果。segStart = その音声区間を最初に検知した時刻
-function onMicFinal(alts, segStart) {
+// fresh = その番号の「いまの発声」を最初に検知した時刻（番号が使い回されても 発声ごとに新しい。うら面だけが使う）
+function onMicFinal(alts, segStart, i, fresh) {
   Perf.mark('final', { heard: alts[0] && alts[0].transcript });
-  if (P.mode === 'ura') { onUraFinal(alts, segStart); return; }
+  if (P.mode === 'ura') { onUraFinal(alts, typeof fresh === 'number' ? fresh : segStart); return; }
   if (P.phase !== 'speaking' && P.phase !== 'listening') return;
   const e = entryNow();
   const r = Judge.judge(alts, e);

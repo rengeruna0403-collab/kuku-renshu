@@ -259,6 +259,71 @@ for (const [d, m] of ALL) {
   check('ゆれ：表示・読み上げは 学校の読み', rd.text === noGa(P(d, m)), `${d}×${m} ${rd.text}`);
 }
 
+// ---------- 追加の形（数字とかなの まざった形・終わりの「が」・2人が・九九ぜんぶの数字）：A の裏付けだけ ----------
+{
+  const MIX = Ura.mixedIndex();
+  const forms = Object.entries(MIX);
+  check('まざった形：作れる（全81問で 1問にしか ならない形だけ）', forms.length >= 400, `${forms.length}種類`);
+  const named = { '7ろく': [7, 6], 'しち6': [7, 6], '七ろく': [7, 6], 'しち六': [7, 6], '4は': [4, 8], '4わ': [4, 8], '5く': [5, 9], 'ごっ9': [5, 9], '3ざん': [3, 3], 'さ3': [3, 3], '2にん': [2, 2], 'いん1': [1, 1] };
+  Object.entries(named).forEach(([t, [d, m]]) => { const r = J(t, d, m); check('まざった形：報告した例が 正解', r.kind === 'A' && r.via === 'mixed', `${d}×${m}「${t}」→ ${r.kind}/${r.reason || r.via}`); });
+  // 全部の形 × 全81問：自分の問題だけ 正解。ほかの80問では 正解にも プッ♪ にも しない
+  for (const [t, { pair: [d, m], from }] of forms) {
+    const r = J(t, d, m);
+    check('まざった形：自分の問題で 正解', r.kind === 'A' && r.matched === from, `${d}×${m}「${t}」→ ${r.kind}/${r.reason || r.via} ${r.matched}`);
+    const rg = J(t + 'が', d, m);
+    check('まざった形＋が：自分の問題で 正解', rg.kind === 'A', `${d}×${m}「${t}が」→ ${rg.kind}/${rg.reason || rg.via}`);
+    const e = kukuEntry(d, m);
+    const rf = J(`${t} ${e.answer}`, d, m);
+    check('まざった形＋答え（ぴったり）：正解', rf.kind === 'A', `${d}×${m}「${t} ${e.answer}」→ ${rf.kind}/${rf.reason || rf.via}`);
+    for (const [d2, m2] of ALL) {
+      if (d2 === d && m2 === m) continue;
+      for (const x of [t, t + 'が', `${t} ${kukuEntry(d2, m2).answer}`, `${t} ${e.answer}`]) {
+        const r2 = J(x, d2, m2, 0.95);
+        check('まざった形：ほかの問題では 正解にも プッ♪ にも しない', r2.kind === 'C', `${d2}×${m2}「${x}」→ ${r2.kind}/${r2.reason || r2.via}`);
+      }
+    }
+    // 自信が とても低い・別の候補が ほかの九九を はっきり言っている → 正解にしない
+    check('まざった形：確信度 0.3 未満は 正解にしない', J(t, d, m, 0.2).kind === 'C', `${d}×${m}「${t}」0.2`);
+    const other = ALL.find(([a, b]) => !(a === d && b === m) && !(a === m && b === d));
+    check('まざった形：別の候補が ほかの九九なら 正解にしない', J([{ transcript: t, confidence: 0.9 }, { transcript: noGa(P(other[0], other[1])), confidence: 0.8 }], d, m).kind !== 'A', `${d}×${m}「${t}」`);
+  }
+  // 終わりの「が」・2人が・九九ぜんぶの数字
+  for (const [d, m] of ALL) {
+    const e = kukuEntry(d, m);
+    const okList = [[`${d} ${m}が`, 'ga'], [`${d}${m}が`, 'ga'], [`${d} ${m} ${e.answer}`, 'full-digits'], [`${d}${m} ${e.answer}`, 'full-digits'], [`${d}${m}が${e.answer}`, 'full-digits']];
+    if (String(d * 10 + m).length + String(e.answer).length >= 4) okList.push([`${d}${m}${e.answer}`, 'full-digits']);
+    okList.forEach(([t, via]) => { const r = J(t, d, m); check('数字の形：自分の問題で 正解', r.kind === 'A', `${d}×${m}「${t}」→ ${r.kind}/${r.reason || r.via}`); });
+    // 答えが ちがう・ほかの問題 → 正解にも プッ♪ にも しない（数字だけの 九九ぜんぶは B の根拠に しない）
+    danAnswersOf(d).filter((v) => v !== e.answer).forEach((v) => {
+      ['', ' '].forEach((sep) => { const t = `${d}${sep}${m} ${v}`; const r = J(t, d, m, 0.95); check('数字の九九ぜんぶ：答えが ちがえば 正解にも プッ♪ にも しない', r.kind === 'C', `${d}×${m}「${t}」→ ${r.kind}/${r.reason || r.via}`); });
+    });
+    for (const [d2, m2] of ALL) {
+      if (d2 === d && m2 === m) continue;
+      const r2 = J(`${d}${m}が`, d2, m2, 0.95);
+      check('数字＋が：ほかの問題では 正解にも プッ♪ にも しない', r2.kind === 'C', `${d2}×${m2}「${d}${m}が」→ ${r2.kind}/${r2.reason || r2.via}`);
+    }
+    // 答えの数字だけ → 正解にしない（「しきの ほうを いってみよう」）
+    const ra = J(String(e.answer), d, m, 0.95);
+    check('答えの数字だけ → 正解にしない', ra.kind === 'C' && ra.reason === 'read-number', `${d}×${m}「${e.answer}」→ ${ra.kind}/${ra.reason}`);
+    const rag = J(`${e.answer}が`, d, m, 0.95);
+    check('答えの数字＋が → 正解にしない', rag.kind !== 'A', `${d}×${m}「${e.answer}が」→ ${rag.kind}/${rag.reason}`);
+  }
+  // 区切りのない 3けた（「122」＝百二十二 とも 読める）は 正解にしない／区切りが あれば 正解
+  for (let m = 1; m <= 9; m++) {
+    check('区切りのない 3けた → 正解にしない', J(`1${m}${m}`, 1, m, 0.95).kind !== 'A', `1×${m}`);
+    check('区切りの ある 「1 m m」 → 正解', J(`1 ${m} ${m}`, 1, m).kind === 'A', `1×${m}`);
+  }
+  [['2人が', 2, 2], ['二人が', 2, 2], ['2人', 2, 2], ['二人', 2, 2], ['2人が4', 2, 2], ['二人が四', 2, 2]].forEach(([t, d, m]) => { const r = J(t, d, m); check('2人が：2×2 で 正解', r.kind === 'A', `「${t}」→ ${r.kind}/${r.reason || r.via}`); });
+  for (const [d, m] of ALL) {
+    if (d === 2 && m === 2) continue;
+    ['2人が', '二人が', '2人が4'].forEach((t) => { const r = J(t, d, m, 0.95); check('2人が：ほかの問題では 正解にも プッ♪ にも しない', r.kind === 'C', `${d}×${m}「${t}」→ ${r.kind}/${r.reason || r.via}`); });
+  }
+  // 途中まで の まざった形（「7」「7ろ」「しち」）→ 正解にしない
+  [['7', 7, 6], ['7ろ', 7, 6], ['しち', 7, 6], ['4', 4, 8], ['ろく', 7, 6], ['6', 7, 6]].forEach(([t, d, m]) => { check('途中まで・片方だけ → 正解にしない', J(t, d, m, 0.95).kind !== 'A', `${d}×${m}「${t}」`); });
+  // 表示・読み上げは 変わらない
+  check('追加しても 表示・読み上げは 学校の読み', Ura.reading(7, 6).text === 'しちろく' && Ura.reading(4, 8).text === 'しは' && Ura.reading(2, 2).text === 'ににん', '');
+}
+
 console.log(Object.entries(groups).map(([g, v]) => `${v.fail ? 'NG' : 'OK'}  ${g}：${v.pass}/${v.pass + v.fail}`).join('\n'));
 if (partialAsOther.length) console.log(`\n参考：途中まで が ほかの九九の 学校の読み と同じになるもの（→ 聞き取れない あつかい）${partialAsOther.length}件：${partialAsOther.join('、')}`);
 if (fails.length) console.log('\n' + fails.join('\n'));

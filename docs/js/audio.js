@@ -129,6 +129,7 @@ const Voice = (() => {
 //   読み上げ中も受付を止めないので、読み上げ直後の即答の頭を取りこぼさない。
 //   答えを含む読み上げ（みながら・こたえをみる 等）の前後は flush() で中身を捨てて開き直す。
 const Mic = (() => {
+  const DUP_FINAL_MS = 2000;   // 同じ確定の くり返しと みなす 間隔
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   let rec = null;
   let want = false;      // 開いておきたいか
@@ -138,6 +139,11 @@ const Mic = (() => {
   let lastStartCall = 0;
   let lastOnstart = 0;
   let segFirst = [];     // 音声区間（result の番号）ごとの最初の検知時刻
+  // 🟠 うら用：その番号の「いまの発声」を最初に検知した時刻。確定（final）を渡したら消す。
+  //   開いたままの認識で 番号が 0 から使い回されても（Android で起きうる）、次の発声には 新しい時刻が付く。
+  //   segFirst（表面・本番暗唱が使う）は これまでどおり（変えない）。
+  let segFresh = [];
+  let lastFinal = [];    // 番号ごとの 直前の確定 { text, t（その発声の検知時刻）, at（届いた時刻） }
   let liveWaiters = [];
   let endWaiter = null;  // stopGracefully() の終了待ち
   let capsLogged = false;
@@ -174,6 +180,8 @@ const Mic = (() => {
       live = true;
       lastOnstart = performance.now();
       segFirst = [];
+      segFresh = [];
+      lastFinal = [];
       liveWaiters.forEach((f) => f(true));
       liveWaiters = [];
       if (h.onLive) h.onLive();
@@ -187,10 +195,16 @@ const Mic = (() => {
         const res = e.results[i];
         if (!res) continue;
         if (segFirst[i] === undefined) segFirst[i] = nowT;
+        if (segFresh[i] === undefined) {
+          const lf = lastFinal[i];
+          // 途中結果なしで 届いた確定が、少し前に この番号で確定したものと 同じ文字列 → 前の発声の くり返し（前の時刻のまま）
+          if (res.isFinal && lf && res[0] && res[0].transcript === lf.text && nowT - lf.at < DUP_FINAL_MS) segFresh[i] = lf.t;
+          else segFresh[i] = nowT;
+        }
         const alts = [];
         for (let j = 0; j < res.length; j++) alts.push([res[j].transcript, round(res[j].confidence)]);
         // firstSeen：この区間（result の番号）が最初に届いた時刻（performance.now）
-        snap.push({ i, isFinal: res.isFinal, alts, firstSeen: Math.round(segFirst[i]) });
+        snap.push({ i, isFinal: res.isFinal, alts, firstSeen: Math.round(segFirst[i]), fresh: Math.round(segFresh[i]) });
       }
       stats.result++;
       gotResultThisRun = true;
@@ -202,7 +216,10 @@ const Mic = (() => {
         if (!res.isFinal) { if (h.onInterim) h.onInterim(res[0].transcript, segFirst[i], i); continue; }
         const alts = [];
         for (let j = 0; j < res.length; j++) alts.push({ transcript: res[j].transcript, confidence: res[j].confidence });
-        h.onFinal(alts, segFirst[i], i);
+        const fresh = segFresh[i] === undefined ? segFirst[i] : segFresh[i];
+        lastFinal[i] = { text: res[0] && res[0].transcript, t: fresh, at: performance.now() };
+        delete segFresh[i];
+        h.onFinal(alts, segFirst[i], i, fresh);
       }
     };
     r.onerror = (e) => {
