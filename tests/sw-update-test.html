@@ -2,12 +2,12 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>Service Worker 更新テスト（v8 → v9）</title>
+<title>Service Worker 更新テスト（v9 → v10）</title>
 </head>
 <body>
 <!--
   開発用（公開しない）：公開版と同じ /kuku-renshu/ の形で開き（node server.js --base /kuku-renshu/）、
-  公開版 v8 のキャッシュと保存データ（町・飾り・ごちゃまぜやさん・うら を ふくむ）が ある状態から 新しい sw.js（v9）に 切りかわり、記録が そのまま のこるか 確かめる。
+  公開版 v9 のキャッシュと保存データ（町・飾り・ごちゃまぜやさん・うら を ふくむ）が ある状態から 新しい sw.js（v10）に 切りかわり、記録が そのまま のこるか 確かめる。
   結果は #result（headless Chrome の --dump-dom で読める）。この画面を開いたブラウザの記録・キャッシュを 書きかえる（専用プロフィールで使う）。
 -->
 <pre id="result">running</pre>
@@ -19,11 +19,11 @@
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = async (fn, ms = 10000) => { const t = performance.now(); while (performance.now() - t < ms) { if (await fn()) return true; await wait(100); } return false; };
   try {
-    // 公開版 v8 を使っていた端末の状態（9店舗コンプリート・町に 建物と飾りを 置いた・ごちゃまぜやさん で プレゼントを もらった）
+    // 公開版 v9 を使っていた端末の状態（9店舗コンプリート・町に 建物と飾りを 置いた・ごちゃまぜやさん で プレゼントを もらった）
     for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
     for (const k of await caches.keys()) await caches.delete(k);
-    const c7 = await caches.open('kuku-renshu-v8');
-    await c7.put(new URL('../js/app.js', location.href).href, new Response('// 古い v8 の app.js'));
+    const c7 = await caches.open('kuku-renshu-v9');
+    await c7.put(new URL('../js/app.js', location.href).href, new Response('// 古い v9 の app.js'));
     const shops = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((d) => [d, { deliveries: 7, selected: d === 4 ? 'crown' : null, history: [], introSeen: true }]));
     const town = {
       unlocked: ['flower', 'tree', 'bench', 'decor4', 'decor7', 'decor9', 'rainbow', 'fountain'],
@@ -39,7 +39,7 @@
     const ura = { problems: { 7: { 6: { attempts: 3, correct: 2, correctWithoutHint: 2, correctWithHint: 0, correctWithExternalHint: 0, manualCorrect: 0, recognitionErrors: 1, readNumber: 0, lastPracticed: '2026-12-16T10:00:00.000Z' } } }, done: { 7: { count: 1, clean: 0, last: '2026-12-16' } } };
     const v7 = { version: 2, settings: { dan: 5 }, multiplication: { 5: { 3: { attempts: 4, correct: 3, correctWithoutHint: 3, growthLevel: 2, noHintDays: ['2026-12-10'], recentResponseTimes: [1.1] } } }, chain: { 5: { 9: true, '9-random': true } }, recitation: {}, recital: { 5: { count: 2, autoComplete: 1, last: null } }, sessions: [], shops, town, ura };
     localStorage.setItem('kuku-renshu-v1', JSON.stringify(v7));
-    ok((await caches.keys()).join() === 'kuku-renshu-v8', 'はじめ：キャッシュは v8 だけ');
+    ok((await caches.keys()).join() === 'kuku-renshu-v9', 'はじめ：キャッシュは v9 だけ');
     const savedRaw = localStorage.getItem('kuku-renshu-v1');
 
     // 新しい版を ひらく（index.html が sw.js を登録する）
@@ -47,11 +47,11 @@
     await new Promise((r) => { f.onload = r; f.src = '../index.html'; });
     const swOk = await until(async () => { const rs = await navigator.serviceWorker.getRegistrations(); return rs.some((r) => r.active && r.active.state === 'activated'); }, 15000);
     ok(swOk, 'sw.js が 登録されて 動いている');
-    const gone = await until(async () => (await caches.keys()).join() === 'kuku-renshu-v9', 15000);
-    ok(gone, `キャッシュが v9 だけに なる（古い v8 は 消える）：${(await caches.keys()).join(',')}`);
-    const c8 = await caches.open('kuku-renshu-v9');
+    const gone = await until(async () => (await caches.keys()).join() === 'kuku-renshu-v10', 15000);
+    ok(gone, `キャッシュが v10 だけに なる（古い v9 は 消える）：${(await caches.keys()).join(',')}`);
+    const c8 = await caches.open('kuku-renshu-v10');
     const keys = (await c8.keys()).map((r) => new URL(r.url).pathname);
-    ok(['/kuku-renshu/js/ura.js', '/kuku-renshu/js/machi.js', '/kuku-renshu/js/app.js', '/kuku-renshu/index.html'].every((p) => keys.includes(p)), `v9 に 全ファイルが 入る（${keys.length}件）`);
+    ok(['/kuku-renshu/js/ura.js', '/kuku-renshu/js/machi.js', '/kuku-renshu/js/app.js', '/kuku-renshu/index.html'].every((p) => keys.includes(p)), `v10 に 全ファイルが 入る（${keys.length}件）`);
     const appJs = await (await c8.match(new URL('../js/app.js', location.href).href)).text();
     ok(/startUra/.test(appJs) && /fresh/.test(appJs), 'キャッシュの app.js は 新しい版（うら面の修正入り）');
     const uraJs = await (await c8.match(new URL('../js/ura.js', location.href).href)).text();
@@ -70,8 +70,10 @@
     ok(canon(T.placed) === canon(town.placed), `町に 置いた 建物・飾り（${T.placed.length}こ）が 同じ場所に のこる`);
     ok(canon(T.stock) === canon(town.stock) && canon(T.unlocked) === canon(town.unlocked), 'しまってある 飾りの 数・もらった 飾りの 種類 が のこる');
     ok(canon(T.mix) === canon(town.mix) && T.history.length === 1, 'ごちゃまぜやさんの 進み（ちいさな 8・スペシャル 4・段ごと）が のこる');
-    ok(canon(JSON.parse(G('JSON.stringify(Store.ura)'))) === canon(ura), 'うら面の 記録が のこる');
+    const uraExpect = JSON.parse(JSON.stringify(ura)); uraExpect.problems[7][6].padCorrect = 0;   // 数字ボタンの 正解数（新しい項目は 0 から）
+    ok(canon(JSON.parse(G('JSON.stringify(Store.ura)'))) === canon(uraExpect), 'うら面の 記録が のこる（数字ボタンの 正解数は 0 から）');
     ok(G('Ura.judge([{ transcript: "7ろく", confidence: 0.9 }], kukuEntry(7, 6)).kind') === 'A', '新しい版の うら面の 判定（「7ろく」→ 正解）');
+    ok(!!f.contentWindow.document.getElementById('ura-pad') && G('typeof onUraPad') === 'function', '新しい版（数字ボタン）');
     ok(typeof f.contentWindow.eval('Ura') === 'object' && !!f.contentWindow.document.getElementById('mode-ura'), '新しい画面（ばらばら（うら））が 使える');
   } catch (e) {
     ng++; lines.push('ERROR ' + e.message + '\n' + e.stack);

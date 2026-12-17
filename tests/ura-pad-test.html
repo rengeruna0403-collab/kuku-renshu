@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ばらばら（うら） 数字ボタン テスト</title>
+<style>body{font-family:sans-serif;font-size:13px} iframe{border:1px solid #ccc}</style>
+</head>
+<body>
+<!--
+  開発用（公開しない）：🟠 ばらばら（うら）の 数字ボタンで こたえる機能を、tempo-harness.html（偽の音声認識）の上で確かめる。
+  全81問の数字入力による正答・ちがう組み合わせ／けす／入れなおし・声が聞き取れなかったあとの数字入力・
+  数字入力中に 声の結果が 届いたとき（二重判定しない）・次の問題で 声に もどれる・記録（声と数字を区別）・保存データ・画面に おさまる。
+  ※ この画面を開いたブラウザの記録（localStorage）を一時的に書きかえ、最後に元へもどす。結果は #result。?size=1024x600
+-->
+<pre id="result">running</pre>
+<iframe id="f"></iframe>
+<script>
+(async () => {
+  const KEY = 'kuku-renshu-v1';
+  const saved = localStorage.getItem(KEY);
+  const q = new URLSearchParams(location.search);
+  const [W, H] = (q.get('size') || '1024x600').split('x').map(Number);
+  const f = document.getElementById('f');
+  f.style.width = W + 'px'; f.style.height = H + 'px';
+  const lines = []; let ng = 0;
+  const ok = (c, m) => { if (!c) ng++; lines.push(`${c ? 'OK ' : 'NG '} ${m}`); document.getElementById('result').textContent = lines.join('\n') + '\n…running'; };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn, ms = 8000) => { const t = performance.now(); while (performance.now() - t < ms) { if (fn()) return true; await wait(30); } return false; };
+  let W_, G, $, D, sounds;
+  const load = async (data) => {
+    localStorage.setItem(KEY, JSON.stringify(data));
+    await new Promise((r) => { f.onload = r; f.src = 'tempo-harness.html?t=' + Date.now(); });
+    W_ = f.contentWindow; G = (s) => W_.eval(s); $ = (id) => f.contentDocument.getElementById(id); D = f.contentDocument;
+    await until(() => W_.__ready, 10000);
+    W_.__sim.echo = false;
+    sounds = [];
+    const S = G('Sound'); ['pinpon', 'pu'].forEach((k) => { const o = S[k].bind(S); S[k] = () => { sounds.push(k); return o(); }; });
+  };
+  const vis = (el) => !!el && !el.hidden && el.getClientRects().length > 0;
+  const press = (n) => D.querySelector(`#ura-pad [data-n="${n}"]`).click();
+  const cur = () => [G('DAN'), G('P.list[P.idx]')];
+  const ready = () => until(() => G('P.phase') === 'listening' && G('Mic.live') && D.querySelector('#play-q .ura-num'), 8000);
+  const slots = () => `${$('ura-a').textContent}×${$('ura-b').textContent}`;
+  const raw = () => JSON.parse(localStorage.getItem(KEY));
+  const startUra = async (dan) => {
+    [...D.querySelectorAll('#dan-picker button')].find((b) => new RegExp(`^${dan}`).test(b.textContent.trim())).click(); await wait(150);
+    $('mode-ura').click();
+  };
+
+  try {
+    const base = { version: 2, settings: { dan: 7, devTools: true }, multiplication: { 7: { 6: { attempts: 3, correct: 3, correctWithoutHint: 3, growthLevel: 2 } } }, chain: { 7: { 9: true } }, recitation: {}, recital: {}, sessions: [],
+      shops: { 4: { deliveries: 7, selected: 'crown', history: [], introSeen: true } },
+      town: { unlocked: ['flower', 'tree', 'bench', 'rainbow'], stock: { flower: 2, tree: 3, bench: 3, rainbow: 1 }, placed: [{ id: 'x1', kind: 'flower', c: 1, r: 1 }, { id: 'x2', kind: 'shop4', c: 3, r: 2 }], buildings: ['shop4'], mix: { small: 3, special: 1, byDan: { 4: 1 }, smallByDan: { 4: 2 } }, history: [] } };
+    await load(base);
+    const townBefore = JSON.stringify(G('Store.town'));
+
+    // ---- 1) 画面：数字ボタン・入力欄・おさまる ----
+    await startUra(7);
+    ok(await ready(), 'うら：出題される');
+    ok(vis($('ura-pad')) && D.querySelectorAll('#ura-pad [data-n]').length === 9 && vis($('ura-del')), '1〜9 の 数字ボタンと「けす」が 出ている');
+    ok(vis($('ura-input')) && slots() === '○×◇', '数字の下に「○ × ◇」の 入力欄');
+    ok(!vis($('btn-cant-hear')) && vis($('btn-hint')), '「うまくきこえない」は 出さない・ヒントは のこる');
+    const vw = W_.innerWidth, vh = W_.innerHeight;
+    const inView = (el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= vh + 1 && r.right <= vw + 1; };
+    ok([D.querySelector('#play-q .ura-num'), $('ura-input'), ...D.querySelectorAll('#ura-pad button'), $('btn-hint')].every(inView), `問題・入力欄・数字ボタン・ヒントが スクロールなしで 見える（${W}×${H}）`);
+    const bh = D.querySelector('#ura-pad [data-n="5"]').getBoundingClientRect();
+    ok(bh.height >= 56 && bh.width >= 56, `数字ボタンが 押しやすい大きさ（${Math.round(bh.width)}×${Math.round(bh.height)}px）`);
+    // ヒントを出しても おさまる
+    $('btn-hint').click(); await wait(100);
+    ok([...D.querySelectorAll('#ura-pad button')].every(inView) && inView($('hint-box')), 'ヒントを 出しても 数字ボタンが 見える');
+    G('Mic').stop();
+    $('btn-play-back').click(); await wait(200);
+    if (vis($('done-end'))) { $('done-end').click(); await wait(150); }
+
+    // ---- 2) 全81問を 数字ボタンで 正解（段ごとに 9問） ----
+    let all = 0; const miss = [];
+    for (let dan = 1; dan <= 9; dan++) {
+      G("document.querySelectorAll('[data-go=\"top\"]')[0].click()"); await wait(150);
+      await startUra(dan);
+      for (let k = 0; k < 9; k++) {
+        if (!(await ready())) { miss.push(`${dan}の段 ${k + 1}問目 出題されない`); break; }
+        const [d, m] = cur();
+        const done0 = G('P.done');
+        press(d); press(m);
+        const shown = slots();
+        if (await until(() => G('P.done') > done0, 3000)) all++; else miss.push(`${d}×${m}`);
+        if (k === 0 && dan === 7) ok(shown === `${d}×${m}` && sounds.includes('pinpon') && $('play-msg').textContent.includes('できた'), `押した順に「${d} × ${m}」と入り、声と同じ 正解音・できた！`);
+      }
+      await until(() => vis($('done-end')) || D.querySelector('#screen-done.active'), 4000);
+      ok(G('Store.ura.done[' + dan + ']') && G('Store.ura.done[' + dan + '].count') >= 1, `${dan}の段：9問 おわると 完走として 記録`);
+      if (vis($('done-end'))) { $('done-end').click(); await wait(150); }
+    }
+    ok(all === 81, `全81問を 数字ボタンで 正解（${all}/81）${miss.length ? ' ' + miss.join(',') : ''}`);
+    const u76 = G('Store.uraOf(7, 6)');
+    ok(u76.padCorrect >= 1 && u76.correctWithoutHint === 0 && u76.correctWithHint === 0 && u76.correct >= 1, '数字ボタンの正解は「数字ボタンで正解」に数え、声の成功には 数えない');
+    const evs = G('Store.data.sessions').filter((s) => s.mode === 'ura').flatMap((s) => s.events);
+    ok(evs.some((e) => e.event === 'correct' && e.via === 'pad') && !evs.some((e) => e.event === 'correct' && e.via === 'voice'), '練習の記録で 数字ボタン（via pad）と 声 が 区別される');
+
+    // ---- 3) ちがう組み合わせ・けす・入れなおし ----
+    G("document.querySelectorAll('[data-go=\"top\"]')[0].click()"); await wait(150);
+    await startUra(7);
+    await ready();
+    let [d, m] = cur();
+    let done0 = G('P.done');
+    const wrong = m === 9 ? 8 : m + 1;
+    press(d); press(wrong);
+    await wait(100);
+    ok(G('P.done') === done0 && !sounds.slice(-1).includes('pu') && /もういちど/.test($('play-msg').textContent), `ちがう組み合わせ（${d}×${wrong}）：正解にせず、音なしで「もういちど えらんでみよう♪」`);
+    ok(await until(() => slots() === '○×◇', 2000), 'すこし見せてから 入力欄が もどり、入れなおせる');
+    press(d); ok(slots() === `${d}×◇`, '1つめが 左に入る');
+    $('ura-del').click(); ok(slots() === '○×◇', '「けす」で 取り消せる');
+    press(wrong); press(d);
+    await until(() => slots() === '○×◇', 2000);
+    press(d); press(m);
+    ok(await until(() => G('P.done') > done0, 3000), 'けす・入れなおしの あと 正しく押せば 正解');
+
+    // ---- 4) 声が 聞き取れなかったあとの 数字入力 ----
+    await ready();
+    [d, m] = cur(); done0 = G('P.done');
+    W_.__sim.say('ほにゃらら', { conf: 0.9 });
+    await until(() => G('P.unclear') > 0, 2000);
+    ok($('play-msg').textContent === 'すうじを おしても こたえられるよ！', `聞き取れないときは「すうじを おしても こたえられるよ！」（${$('play-msg').textContent}）`);
+    ok(!sounds.slice(-1).includes('pu'), '聞き取れなくても 不正解の音は 出さない');
+    press(d); press(m);
+    ok(await until(() => G('P.done') > done0, 3000), '聞き取れなかった あと すぐ 数字ボタンで 正解できる');
+
+    // ---- 5) 数字入力中に 声の結果が 届いても 使わない（二重判定しない） ----
+    await ready();
+    [d, m] = cur(); done0 = G('P.done');
+    const doneBefore = G('P.done');
+    press(d);
+    const other = m === 1 ? 2 : 1;
+    W_.__sim.say(G(`Ura.reading(${d}, ${other}).text`), { conf: 0.95 });   // ちがう九九（ふだんなら プッ♪）
+    await wait(900);
+    ok(G('P.done') === doneBefore && !sounds.slice(-1).includes('pu') && slots() === `${d}×◇`, '数字を押しはじめたあとの 声（ちがう九九）は 使わない（プッ♪ も 出ない・入力は そのまま）');
+    W_.__sim.say(G(`Ura.reading(${d}, ${m}).text`), { conf: 0.95 });       // 正しい声も その問題では 使わない
+    await wait(900);
+    ok(G('P.done') === doneBefore, '数字を押しはじめたあとは 正しい声でも 二重に 判定しない');
+    const correctsBefore = G('Store.uraOf(' + d + ',' + m + ').correct');
+    press(m);
+    await until(() => G('P.done') > done0, 3000);
+    await wait(900);   // 遅れて届く声
+    ok(G('P.done') === doneBefore + 1 && G('Store.uraOf(' + d + ',' + m + ').correct') === correctsBefore + 1, '正解は 1回だけ 記録（二重に 数えない）');
+    ok(G("RawLog.list.some(x => x.type === 'uraPadIgnoredVoice')"), '使わなかった 声は 開発用ログに のこる');
+
+    // ---- 6) 次の問題では 声で こたえられる ----
+    await ready();
+    [d, m] = cur(); done0 = G('P.done');
+    ok(slots() === '○×◇' && !G('P.typing'), '次の問題では 入力欄が もどる');
+    W_.__sim.say(G(`Ura.reading(${d}, ${m}).text`), { conf: 0.9 });
+    ok(await until(() => G('P.done') > done0, 3000), '次の問題では 声で 正解できる');
+    ok(G('Store.uraOf(' + d + ',' + m + ').correctWithoutHint') >= 1, '声の正解は これまでどおり 声の成功として 記録');
+
+    // ---- 7) 親画面・保存データ ----
+    G('Mic').stop();
+    $('btn-play-back').click(); await wait(200);
+    if (vis($('done-end'))) { $('done-end').click(); await wait(150); }
+    G("document.querySelectorAll('[data-go=\"top\"]')[0].click()"); await wait(150);
+    $('btn-parent').click(); await wait(400);
+    const ph = $('screen-parent').innerHTML;
+    ok(/数字ボタン<br>で正解/.test(ph) && /数字ボタンで こたえた/.test(ph), '親画面：「数字ボタンで正解」の列と「数字ボタンで こたえた」の記録');
+    ok(/数字ボタン/.test($('raw-log').innerHTML), '開発用ログに 数字ボタンの入力が 出る');
+    $('btn-parent-back').click(); await wait(100);
+    const r = raw();
+    ok(JSON.stringify(G('Store.town')) === townBefore, '町の配置・飾り・ごちゃまぜの進み は そのまま');
+    ok(r.multiplication[7][6].correct === 3 && r.chain[7][9] === true && r.shops[4].selected === 'crown', 'これまでの 九九の記録・完走・お店 は そのまま');
+    await load(r);
+    ok(G('Store.uraOf(7, 6).padCorrect') >= 1 && G('Store.town.placed.length') === 2, '読みこみなおしても のこる');
+    // おもて面には 数字ボタンが 出ない
+    await startUra(7); await ready(); G('Mic').stop(); $('btn-play-back').click(); await wait(200);
+    if (vis($('done-end'))) { $('done-end').click(); await wait(150); }
+    $('mode-random').click(); await wait(400);
+    ok(!vis($('ura-pad')) && !vis($('ura-input')), 'ばらばら（おもて）には 数字ボタン・入力欄を 出さない');
+    G('stopPlay()');
+  } catch (e) {
+    ng++; lines.push('ERROR ' + e.message + '\n' + e.stack);
+  }
+  if (saved === null) localStorage.removeItem(KEY); else localStorage.setItem(KEY, saved);
+  document.getElementById('result').textContent = lines.join('\n') + `\n\n${ng === 0 ? 'ALL PASS' : ng + ' NG'}  (${W}x${H})`;
+})();
+</script>
+</body>
+</html>

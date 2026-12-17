@@ -72,7 +72,7 @@
     const [d0, m0] = cur();
     ok(shownNum() === d0 * m0 && !$('play-reading').textContent && !/×/.test($('play-q').textContent), `まんなかに 答えの数字だけ（${shownNum()}）`);
     ok(spoken.length === ttsBefore, '問題を 読み上げない');
-    ok($('btn-replay').hidden && vis($('btn-hint')) && vis($('btn-cant-hear')), '「もういちど（読み上げ）」は 出さない・ヒント・うまくきこえない');
+    ok($('btn-replay').hidden && vis($('btn-hint')) && !vis($('btn-cant-hear')) && vis($('ura-pad')), '「もういちど（読み上げ）」は 出さない・ヒント・数字ボタン（「うまくきこえない」は 数字ボタンに かわった）');
     ok(P().mode === 'ura' && JSON.stringify([...P().list].sort()) === '[1,2,3,4,5,6,7,8,9]', `9問・重なりなし（${P().list.join(',')}）`);
     const lists = new Set([P().list.join(',')]);
 

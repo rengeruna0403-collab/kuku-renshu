@@ -773,3 +773,20 @@ table.events td.w, table.events td.h { white-space: normal; }
 .ura-eq { font-size: clamp(1.8rem, 6.4vmin, 2.8rem); font-weight: 700; color: var(--ink); }
 .ura-yomi { font-size: clamp(1.5rem, 5vmin, 2.2rem); font-weight: 700; color: #c26f0e; }
 #screen-play.ura .hint-clue { font-size: clamp(2rem, 7vmin, 3rem); }
+
+/* 🟠 うら：数字ボタンで こたえる */
+.ura-input { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: clamp(2rem, 7vmin, 3rem); font-weight: 700; font-variant-numeric: tabular-nums; }
+.ura-input .op { color: var(--ink-soft); font-weight: 500; }
+.ura-slot { min-width: 1.6em; padding: 2px 10px; border-radius: 14px; border: 3px dashed var(--line); color: var(--line); background: #fff; line-height: 1.25; }
+.ura-slot.on { border-style: solid; border-color: #f0a84a; color: var(--ink); }
+.ura-input.retry .ura-slot.on { border-color: var(--line); color: var(--ink-soft); }
+.ura-pad { display: grid; grid-template-columns: repeat(9, 1fr) 1.3fr; gap: 8px; padding: 6px 14px 0; }
+.ura-pad button { min-height: 64px; border-radius: 16px; background: #fff; border: 3px solid #f3c58a; font-size: clamp(1.8rem, 5vmin, 2.4rem); font-weight: 700; color: var(--ink); box-shadow: 0 4px 0 rgba(0,0,0,.08); touch-action: manipulation; }
+.ura-pad button:active { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0,0,0,.08); background: #fff4e3; }
+.ura-pad .ura-del { font-size: clamp(1.1rem, 3.4vmin, 1.5rem); border-color: var(--line); color: var(--ink-soft); }
+#screen-play.ura .stage { gap: 4px; }
+#screen-play.ura .ura-num { font-size: clamp(4rem, 17vmin, 9rem); }
+#screen-play.ura .play-foot { padding: 8px 16px 10px; }
+#screen-play.ura .play-msg { font-size: clamp(1.5rem, 4.6vmin, 2.2rem); }
+#screen-play.ura .mic { padding: 4px 16px; }
+#screen-play.ura .mic-ico { font-size: 1.5rem; }

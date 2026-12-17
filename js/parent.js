@@ -23,7 +23,7 @@ const Parent = (() => {
     return MODE[s.mode] || s.mode;
   }
   // 🟠 ばらばら（うら）で ちがう九九を言ったときの 中身
-  const URA_OTHER = { reversed: '逆の順', 'other-multiplier': 'かける数が ちがう', 'other-dan': '段が ちがう', 'full-wrong-answer': '九九ぜんぶを言って 答えが ちがう' };
+  const URA_OTHER = { pad: '数字ボタン', reversed: '逆の順', 'other-multiplier': 'かける数が ちがう', 'other-dan': '段が ちがう', 'full-wrong-answer': '九九ぜんぶを言って 答えが ちがう' };
   const sec = (ms) => (typeof ms === 'number' ? `${(ms / 1000).toFixed(1)}秒` : '—');
 
   const CAUSE = {
@@ -90,7 +90,7 @@ const Parent = (() => {
     let what = '', rt = '', hint = '', cls = '';
     switch (e.event) {
       case 'correct':
-        what = e.via === 'parent' ? '言えた（○ いえた）' : '言えた';
+        what = e.via === 'parent' ? '言えた（○ いえた）' : e.via === 'pad' ? '数字ボタンで こたえた' : '言えた';
         rt = rtText(e);
         // アプリのヒントはそのまま表示。それ以外は「👋」ボタンの ON/OFF で none ⇄ external
         hint = e.hint === 'app' ? HINT.app
@@ -195,7 +195,7 @@ const Parent = (() => {
       </tr>`;
     }).join('');
     $('parent-table').innerHTML = `<table>
-      <thead><tr><th></th><th>成長</th><th>ヒントなし<br>成功</th><th>アプリの<br>ヒントあり</th><th>おうちの<br>ヒントあり</th><th>判定<br>回数</th><th>聞き取れず</th><th>最近の<br>反応時間</th><th>ヒントなし<br>成功日数</th><th>最終練習</th></tr></thead>
+      <thead><tr><th></th><th>成長</th><th>ヒントなし<br>成功</th><th>アプリの<br>ヒントあり</th><th>おうちの<br>ヒントあり</th><th>数字ボタン<br>で正解</th><th>判定<br>回数</th><th>聞き取れず</th><th>最近の<br>反応時間</th><th>ヒントなし<br>成功日数</th><th>最終練習</th></tr></thead>
       <tbody>${rows}</tbody></table>`;
 
     const chain = Store.data.chain[tabDan] || {};
@@ -216,7 +216,7 @@ const Parent = (() => {
   function uraTable(dan) {
     const rows = MULTIPLIERS.map((m) => {
       const q = Store.uraOf(dan, m);
-      return `<tr><td>${dan * m}<span class="note">（${dan}×${m}）</span></td><td>${q.correctWithoutHint}</td><td>${q.correctWithHint}</td><td>${q.correctWithExternalHint}</td><td>${q.attempts}</td><td>${q.recognitionErrors}</td><td>${q.readNumber}</td><td>${fmtDate(q.lastPracticed)}</td></tr>`;
+      return `<tr><td>${dan * m}<span class="note">（${dan}×${m}）</span></td><td>${q.correctWithoutHint}</td><td>${q.correctWithHint}</td><td>${q.correctWithExternalHint}</td><td>${q.padCorrect || 0}</td><td>${q.attempts}</td><td>${q.recognitionErrors}</td><td>${q.readNumber}</td><td>${fmtDate(q.lastPracticed)}</td></tr>`;
     }).join('');
     return `<h4 class="ura-h">🟠 ばらばら（うら）の記録</h4><div class="table-wrap"><table>
       <thead><tr><th>出た数字</th><th>ヒントなし<br>成功</th><th>アプリの<br>ヒントあり</th><th>おうちの<br>ヒントあり</th><th>判定<br>回数</th><th>聞き取れず</th><th>数字を<br>そのまま</th><th>最終練習</th></tr></thead>
@@ -518,6 +518,8 @@ const Parent = (() => {
         let detail = '';
         if (x.type === 'question') detail = `${x.ura ? '🟠うら：' : ''}正解 ${esc(x.answer)}（受け付ける読み ${arr(x.accepted).map(esc).join(' / ')}）`;
         else if (x.type === 'uraShown') detail = `マイク受付中で表示：${x.liveAtShow ? 'はい' : '<b class="warn">いいえ（3秒待っても受付が始まらなかった）</b>'}`;
+        else if (x.type === 'uraPad') detail = `🔢 数字ボタン ${esc(x.input)}${x.result ? '：' + esc(x.result) : ''}`;
+        else if (x.type === 'uraPadIgnoredVoice') detail = `数字入力中なので 声の結果は 使わない：${rawShow(x.heard)}`;
         else if (x.type === 'uraStale') detail = `${rawShow(x.heard)}（数字を出す ${esc(x.beforeShowMs)}ms 前に始まった区間）`;
         else if (x.type === 'ttsRequest' || x.type === 'ttsStart') detail = `「${esc(x.text)}」`;
         else if (x.type === 'ttsEnd') detail = `「${esc(x.text)}」（${esc(x.how)}）`;
@@ -545,7 +547,7 @@ const Parent = (() => {
       : 'まだ音声認識を開始していません';
     const f = $('raw-filter').value;
     let rows = all;
-    if (f === 'key') rows = all.filter((x) => ['question', 'result', 'judge', 'error', 'caps', 'uraShown', 'uraStale'].includes(x.type));
+    if (f === 'key') rows = all.filter((x) => ['question', 'result', 'judge', 'error', 'caps', 'uraShown', 'uraStale', 'uraPad', 'uraPadIgnoredVoice'].includes(x.type));
     if (f === 'recital') rows = all.filter((x) => String(x.ctx).startsWith('recital'));
     rows = rows.slice(-200).reverse();
     const t0 = all.length ? all[0].t : 0;
@@ -561,6 +563,10 @@ const Parent = (() => {
         detail = `数字を表示（マイク受付中：${x.liveAtShow ? 'はい' : 'いいえ'}）`;
       } else if (x.type === 'uraStale') {
         detail = `表示前に始まった音声は判定しない：<code>${esc(x.heard)}</code>（${esc(x.beforeShowMs)}ms 前）`;
+      } else if (x.type === 'uraPad') {
+        detail = `🔢 数字ボタン ${esc(x.input)}${x.result ? '：' + esc(x.result) : ''}`;
+      } else if (x.type === 'uraPadIgnoredVoice') {
+        detail = `数字入力中なので 声の結果は 使わない：<code>${esc(x.heard)}</code>`;
       } else if (x.type === 'error') {
         detail = esc(x.error);
       } else if (x.type === 'caps') {

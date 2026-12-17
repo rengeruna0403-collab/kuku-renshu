@@ -86,6 +86,7 @@
   <div class="stage">
     <div class="play-label" id="play-label" hidden></div>
     <div class="play-q" id="play-q"></div>
+    <div class="ura-input" id="ura-input" hidden aria-live="polite"><span class="ura-slot" id="ura-a">○</span><span class="op">×</span><span class="ura-slot" id="ura-b">◇</span></div>
     <div class="play-reading" id="play-reading"></div>
     <div class="play-msg" id="play-msg"></div>
     <div class="play-sub" id="play-sub"></div>
@@ -104,6 +105,13 @@
       <button class="mid-btn green" id="after-next">つぎへ</button>
       <button class="soft-btn" id="after-list">ほかの もんだい</button>
     </div>
+  </div>
+  <!-- 🟠 うら：数字ボタンで こたえる（声でも ボタンでも こたえられる） -->
+  <div class="ura-pad" id="ura-pad" hidden>
+    <button type="button" data-n="1">1</button><button type="button" data-n="2">2</button><button type="button" data-n="3">3</button>
+    <button type="button" data-n="4">4</button><button type="button" data-n="5">5</button><button type="button" data-n="6">6</button>
+    <button type="button" data-n="7">7</button><button type="button" data-n="8">8</button><button type="button" data-n="9">9</button>
+    <button type="button" class="ura-del" id="ura-del">けす</button>
   </div>
   <footer class="play-foot">
     <span></span>

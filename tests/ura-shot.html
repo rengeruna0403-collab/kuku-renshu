@@ -41,6 +41,11 @@
   if (state === 'hint' || state === 'reveal') { $('btn-hint').click(); await wait(200); }
   if (state === 'reveal') { $('btn-reveal').click(); await until(() => !$('solo-box').hidden, 15000); }
   if (state === 'correct') { say(rd); await wait(150); }
+  // 数字ボタン：1つめだけ／正しく2つ／ちがう2つ
+  const pad = (n) => f.contentDocument.querySelector('#ura-pad [data-n="' + n + '"]').click();
+  if (state === 'pad1') { pad(dan); await wait(150); }
+  if (state === 'padok') { pad(dan); pad(m); await wait(60); }
+  if (state === 'padwrong') { pad(dan); pad(m === 9 ? 8 : m + 1); await wait(250); }
   if (state === 'parent') {
     say(G(`kukuEntry(${dan}, ${m})`).answerText); await wait(1200);
     say(G(`Ura.reading(${m}, ${dan})`).text); await wait(1800);

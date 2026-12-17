@@ -153,6 +153,7 @@ function shuffled(list) {
 //   ・答えを含む読み上げ（みながら・こたえをみる・正解後の復唱）のあとは Mic.flush() で中身を捨てる。
 //   ・つづけてモードは正解音を待たずにすぐ次の問題へ。
 const CHAIN_ADVANCE_MS = 300;   // つづけて：正解 → 次の問題の読み上げ開始
+const URA_UNHEARD = 'すうじを おしても こたえられるよ！';   // 🟠 うら：聞き取れないときの 前向きな 案内
 const ECHO_EDGE_MS = 250;       // 読み上げ終了からこの時間内に始まった音声区間も「読み上げ中」扱い
 const OTHER_PAUSE = { chain: 650, single: 900 };  // 別の答え → 問題を読み直すまで
 
@@ -189,6 +190,8 @@ function startPlay(mode, list, { order = 'up' } = {}) {
   $('btn-play-back').textContent = isNine() ? 'おしまい' : '← もどる';
   $('play-dots').classList.toggle('numbered', mode === 'chain' && P.order !== 'random');
   $('screen-play').classList.toggle('ura', mode === 'ura');
+  $('ura-pad').hidden = mode !== 'ura';
+  $('ura-input').hidden = true;
   show('play');
   resetProblem();
   ask();
@@ -200,9 +203,14 @@ function resetProblem() {
   P.silence = 0;
   P.unclear = 0;
   P.answered = false;
+  P.uraIn = [];        // 🟠 数字ボタンの入力
+  P.typing = false;    // この問題で 数字ボタンを 押しはじめた（声の結果は 使わない）
+  P.byPad = false;
+  P.padBusy = false;
   setSub('');
   nudgeCantHear(false);
   renderDots();
+  renderUraInput();
 }
 
 function stopPlay() {
@@ -283,10 +291,60 @@ function renderUra({ reveal = false, waiting = false } = {}) {
   q.classList.remove('small');
   q.innerHTML = waiting ? '<span class="ura-wait">・・・</span>' : `<span class="ura-num">${e.answer}</span>`;
   $('play-reading').innerHTML = reveal && !waiting
-    ? `<span class="ura-eq">${e.dan} × ${e.multiplier}</span><span class="ura-yomi">${rd.text}</span>` : '';
+    ? `${P.answered && P.byPad ? '' : `<span class="ura-eq">${e.dan} × ${e.multiplier}</span>`}<span class="ura-yomi">${rd.text}</span>` : '';
   $('btn-hint').hidden = reveal || P.answered || waiting;
   $('btn-replay').hidden = true;   // うらは 問題を読み上げない
-  $('btn-cant-hear').hidden = reveal || P.answered || waiting;
+  $('btn-cant-hear').hidden = true;  // うらは 数字ボタンで こたえられる
+  $('ura-input').hidden = waiting || (P.answered && !P.byPad);
+  $('ura-pad').hidden = false;
+  renderUraInput();
+}
+
+// ---------- 🟠 うら：数字ボタン ----------
+function renderUraInput() {
+  const a = (P.uraIn || [])[0], b = (P.uraIn || [])[1];
+  $('ura-a').textContent = a || '○'; $('ura-a').classList.toggle('on', !!a);
+  $('ura-b').textContent = b || '◇'; $('ura-b').classList.toggle('on', !!b);
+}
+function uraPadOpen() {
+  return P.mode === 'ura' && !P.answered && !P.padBusy && (P.phase === 'listening' || P.phase === 'paused');
+}
+function onUraPad(n) {
+  if (!uraPadOpen() || P.uraIn.length >= 2) return;
+  if (!P.typing) { P.typing = true; closeRescue(); }
+  P.uraIn.push(n);
+  renderUraInput();
+  RawLog.add('uraPad', { input: P.uraIn.join('×') });
+  if (P.uraIn.length < 2) { setMsg(''); return; }
+  const e = entryNow();
+  const [a, b] = P.uraIn;
+  if (a === e.dan && b === e.multiplier) {
+    RawLog.add('uraPad', { input: `${a}×${b}`, result: '正解' });
+    P.byPad = true;
+    onCorrect(false);
+    return;
+  }
+  // ちがう：音なし・やさしく。少し見せてから 入れなおせるように
+  RawLog.add('uraPad', { input: `${a}×${b}`, result: 'ちがう' });
+  Store.recordUraOther(e.dan, e.multiplier, { pair: [a, b], value: a * b, reason: 'pad', heard: `${a}×${b}` });
+  P.clean = false;
+  P.padBusy = true;
+  $('ura-input').classList.add('retry');
+  setMsg('もういちど えらんでみよう♪', 'soft');
+  const run = P.run;
+  setTimeout(() => {
+    $('ura-input').classList.remove('retry');
+    P.padBusy = false;
+    if (run !== P.run || P.answered) return;
+    P.uraIn = [];
+    renderUraInput();
+  }, 900);
+}
+function onUraDel() {
+  if (P.mode !== 'ura' || P.answered || P.padBusy || !P.uraIn.length) return;
+  P.uraIn.pop();
+  renderUraInput();
+  RawLog.add('uraPad', { input: P.uraIn.join('×') || '（からっぽ）', result: 'けす' });
 }
 
 async function askUra() {
@@ -322,7 +380,7 @@ async function askUra() {
   Perf.begin({ q: `${e.dan}×${e.multiplier}`, mode: 'ura', order: 'random', level: null, micMode: mm, judges: [], liveAtAsk: Mic.live });
   renderUra();
   P.phase = 'listening';
-  if (P.micBroken) { setMsg('いってみよう'); openRescue(true); return; }
+  if (P.micBroken) { P.phase = 'paused'; setMsg('すうじを おして こたえてね'); return; }
   if (!Mic.wanted) Mic.start();
   refreshMicUi();
 }
@@ -431,6 +489,7 @@ function onMicFinal(alts, segStart, i, fresh) {
 // 🟠 うらの判定。数字を出す前に始まった音声区間は つかわない（前の問題の答えが あとから確定した 等）
 function onUraFinal(alts, segStart) {
   if (P.phase !== 'listening') return;
+  if (P.typing) { RawLog.add('uraPadIgnoredVoice', { heard: alts[0] && alts[0].transcript }); return; }
   const e = entryNow();
   if (segStart < P.qStartAt) {
     RawLog.add('uraStale', { heard: alts[0] && alts[0].transcript, beforeShowMs: Math.round(P.qStartAt - segStart) });
@@ -473,6 +532,7 @@ function onMicInterim(text, segStart) {
 // 無音で認識が切れた：1回目は静かに開き直す（Mic が自動で再開）。2回続いたらマイクを止めて「おして はなしてね」
 function onSilence() {
   if (P.phase !== 'listening') return;
+  if (P.mode === 'ura' && P.typing) return;
   const e = entryNow();
   Store.recordSilence(e.dan, e.multiplier);
   P.silence++;
@@ -481,9 +541,9 @@ function onSilence() {
   P.unclear++;
   Mic.stop();
   P.phase = 'paused';
-  setMsg('もういっかい きかせて♪', 'soft');
+  setMsg(P.mode === 'ura' ? URA_UNHEARD : 'もういっかい きかせて♪', 'soft');
   setMic('tap');
-  if (P.unclear >= 2) nudgeCantHear(true);
+  if (P.unclear >= 2 && P.mode !== 'ura') nudgeCantHear(true);
   uraRescueTip();
 }
 
@@ -500,11 +560,11 @@ function onUnclear(r) {
   const e = entryNow();
   if (P.mode === 'ura') Store.recordUraUnheard(e.dan, e.multiplier, { heard: r.heard, reason: r.reason });
   else Store.recordUnheard(e.dan, e.multiplier, { heard: r.heard, reason: r.reason });
-  setMsg('もういっかい きかせて♪', 'soft');
+  setMsg(P.mode === 'ura' ? URA_UNHEARD : 'もういっかい きかせて♪', 'soft');
   P.silence = 0;
   P.retries++;
   P.unclear++;
-  if (P.unclear >= 2) nudgeCantHear(true);
+  if (P.unclear >= 2 && P.mode !== 'ura') nudgeCantHear(true);
   uraRescueTip();
 }
 
@@ -546,7 +606,7 @@ async function onCorrect(manual) {
   const hint = P.hintUsed || P.level === 1 ? 'app' : 'none';
   P.answered = true;
   let grew = null;
-  if (P.mode === 'ura') Store.recordUraCorrect(e.dan, e.multiplier, { hint, seconds, retries: P.retries, manual });
+  if (P.mode === 'ura') Store.recordUraCorrect(e.dan, e.multiplier, { hint, seconds, retries: P.retries, manual, pad: P.byPad });
   else grew = Store.recordCorrect(e.dan, e.multiplier, { hint, seconds, retries: P.retries, manual });
   if (hint !== 'none') P.clean = false;
 
@@ -754,6 +814,8 @@ function init() {
   $('btn-replay').onclick = () => { if (!P.answered) ask(); };
   $('play-mic').onclick = () => { if (!P.answered && P.phase === 'paused') resumeListening(); };
   $('btn-cant-hear').onclick = () => openRescue(false);
+  document.querySelectorAll('#ura-pad [data-n]').forEach((b) => { b.onclick = () => onUraPad(+b.dataset.n); });
+  $('ura-del').onclick = onUraDel;
   $('rescue-ok').onclick = () => onCorrect(true);
   $('rescue-retry').onclick = () => { closeRescue(); resumeListening(); };
   $('rescue-close').onclick = () => { closeRescue(); if (!P.micBroken && !P.answered) setMic('tap'); };

@@ -26,7 +26,7 @@ function eq(a, b, msg) { ok(JSON.stringify(a) === JSON.stringify(b), `${msg}\n  
 {
   const S = boot(makeStorage());
   eq(clone(S.ura), { problems: {}, done: {} }, 'はじめて：うらの記録は 空');
-  eq(clone(S.uraOf(7, 6)), { attempts: 0, correct: 0, correctWithoutHint: 0, correctWithHint: 0, correctWithExternalHint: 0, manualCorrect: 0, recognitionErrors: 0, readNumber: 0, lastPracticed: null }, 'はじめて：問題ごとの記録は 0');
+  eq(clone(S.uraOf(7, 6)), { attempts: 0, correct: 0, correctWithoutHint: 0, correctWithHint: 0, correctWithExternalHint: 0, manualCorrect: 0, padCorrect: 0, recognitionErrors: 0, readNumber: 0, lastPracticed: null }, 'はじめて：問題ごとの記録は 0');
 }
 
 // ---------- 2) 古い記録（うら なし）からの読みこみ：ほかは そのまま ----------

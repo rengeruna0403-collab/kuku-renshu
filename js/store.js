@@ -151,7 +151,7 @@ const Store = (() => {
   // 🟠 ばらばら（うら）の記録（学校の九九がんばり表：答えの数字を見て 前半「しちろく」を言う）。表面の成長記録（multiplication）とは別。
   //   ura.problems[段][かける数] = { attempts, correct, correctWithoutHint, correctWithHint, correctWithExternalHint, manualCorrect, recognitionErrors, readNumber, lastPracticed }
   //   ura.done[段] = { count：9もん さいごまで, clean：ヒントなし・まちがいなしで さいごまで, last：最後に さいごまで できた時刻 }
-  const defaultUraProblem = () => ({ attempts: 0, correct: 0, correctWithoutHint: 0, correctWithHint: 0, correctWithExternalHint: 0, manualCorrect: 0, recognitionErrors: 0, readNumber: 0, lastPracticed: null });
+  const defaultUraProblem = () => ({ attempts: 0, correct: 0, correctWithoutHint: 0, correctWithHint: 0, correctWithExternalHint: 0, manualCorrect: 0, padCorrect: 0, recognitionErrors: 0, readNumber: 0, lastPracticed: null });
   const defaultUra = () => ({ problems: {}, done: {} });
   const nonNeg = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
   // 保存されていた うらの記録を点検して読み込む（ない・こわれている → 空から）
@@ -386,16 +386,18 @@ const Store = (() => {
     return u[dan][m];
   }
   // 正解（音声 or おうちのひとの ○）。hint: 'none' | 'app'
-  function recordUraCorrect(dan, m, { hint, seconds, retries, manual }) {
+  // pad：数字ボタンで こたえた（練習の実績には数える。声の成功〔ヒントなし／ヒントあり〕には 数えない）
+  function recordUraCorrect(dan, m, { hint, seconds, retries, manual, pad }) {
     if (testing()) return;
     const q = uraProblem(dan, m);
     q.attempts++;
     q.correct++;
-    if (hint === 'app') q.correctWithHint++; else q.correctWithoutHint++;
+    if (pad) q.padCorrect++;
+    else if (hint === 'app') q.correctWithHint++; else q.correctWithoutHint++;
     if (manual) q.manualCorrect++;
     q.lastPracticed = nowIso();
     const sec = typeof seconds === 'number' && !manual ? Math.round(seconds * 10) / 10 : null;
-    addEvent({ multiplier: m, event: 'correct', via: manual ? 'parent' : 'voice', hint, responseTime: sec, retries: retries || 0 });
+    addEvent({ multiplier: m, event: 'correct', via: manual ? 'parent' : pad ? 'pad' : 'voice', hint, responseTime: sec, retries: retries || 0 });
     save();
   }
   // ちがう九九を言った（逆の順・別の かける数・別の段・九九ぜんぶで答えがちがう）
