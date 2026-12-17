@@ -590,6 +590,8 @@ function onMicUnavailable(code) {
   P.micBroken = true;
   P.phase = 'paused';
   setMic('off');
+  // 🟠 うら：マイクが使えなくても 数字ボタンで こたえられる（数字ボタンを かくす カードは 出さない）
+  if (P.mode === 'ura') { RawLog.add('error', { error: code, note: 'ura: 数字ボタンで続ける' }); if (!P.answered) setMsg('すうじを おして こたえてね'); return; }
   setMsg(P.level === 1 ? 'まねして いってみよう♪' : 'いってみよう');
   openRescue(true, code);
 }
